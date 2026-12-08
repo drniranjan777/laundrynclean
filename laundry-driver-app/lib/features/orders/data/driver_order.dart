@@ -118,6 +118,8 @@ class DriverOrder {
     this.amountPaid = 0,
     this.balanceDue = 0,
     this.paymentState = 'unpaid',
+    this.pickupCount = 0,
+    this.pricingStatus,
   });
 
   final String id;
@@ -147,8 +149,27 @@ class DriverOrder {
   final double balanceDue;
   final String paymentState;
 
+  /// Pieces recorded at pickup (the garment lines' counts, or the count given for a count-only pickup)
+  final int pickupCount;
+
+  /// The store's garment pricing: null (priced at booking) | pending | finalized
+  final String? pricingStatus;
+
   /// A bulk pickup not billed yet (nothing to collect until the store bills it)
   bool get awaitingBill => isBulkPickup && total <= 0;
+
+  /// Garment counts were recorded at pickup: show what was collected rather than what was ordered
+  bool get pickupRecorded => stage != OrderStage.pickup && items.any((i) => i.pickupQuantity != null);
+
+  /// The store counts and prices the clothes after the handover, so the booking amount is only an estimate until
+  /// the store finalizes the price (or the order is out for delivery).
+  bool get priceFinal => pricingStatus == 'finalized' || stage == OrderStage.delivery || stage == OrderStage.done;
+
+  /// Cash is collected at delivery only
+  double get cashToCollect => stage == OrderStage.delivery ? amountToCollect : 0;
+
+  /// The partner can correct the pickup until the clothes are handed to the store
+  bool get canEditPickup => status == 'picked_up';
 
   /// Statuses the driver acts on: pickup → picked_up → (handed to store) in_process; ready → out_for_delivery → delivered.
   bool get atPickup => stage == OrderStage.pickup;
@@ -193,6 +214,8 @@ class DriverOrder {
       amountPaid: _toDouble(json['amountPaid']),
       balanceDue: _toDouble(json['balanceDue']),
       paymentState: json['paymentState'] as String? ?? 'unpaid',
+      pickupCount: (json['pickupCount'] as num?)?.toInt() ?? 0,
+      pricingStatus: json['pricingStatus'] as String?,
     );
   }
 }

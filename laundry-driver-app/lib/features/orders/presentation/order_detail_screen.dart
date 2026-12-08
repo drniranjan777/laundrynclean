@@ -60,10 +60,10 @@ class _Detail extends StatelessWidget {
                 Text('Status: ${order.statusLabel}', style: text.bodySmall?.copyWith(color: Colors.white70)),
               ]),
             ),
-            if (order.amountToCollect > 0)
+            if (order.cashToCollect > 0)
               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                 Text('Collect', style: text.bodySmall?.copyWith(color: Colors.white70)),
-                Text(rupees(order.amountToCollect), style: text.titleLarge?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
+                Text(rupees(order.cashToCollect), style: text.titleLarge?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
               ]),
           ]),
         ),
@@ -119,33 +119,34 @@ class _Detail extends StatelessWidget {
             _Line(icon: Icons.event_outlined, text: order.pickupDate ?? '—'),
             _Line(icon: Icons.schedule, text: order.slot ?? '—'),
             if (order.isBulkPickup) const _Line(icon: Icons.local_laundry_service_outlined, text: 'Bulk pickup (Schedule Pickup)'),
-            _Line(icon: Icons.payments_outlined, text: order.awaitingBill ? '${order.paymentLabel} · billed after pickup' : '${order.paymentLabel} · ${rupees(order.total)}'),
+            // The store sets the price after counting the clothes; until then the booking amount is only an estimate
+            _Line(
+              icon: Icons.payments_outlined,
+              text: order.priceFinal && !order.awaitingBill
+                  ? '${order.paymentLabel} · ${rupees(order.total)}'
+                  : '${order.paymentLabel} · price set by the store after counting',
+            ),
             if ((order.customerNote ?? '').isNotEmpty) _Line(icon: Icons.sticky_note_2_outlined, text: order.customerNote!),
           ],
         ),
         _Section(
-          title: order.isBulkPickup && order.items.isEmpty ? 'Items' : 'Items (${order.itemCount})',
+          title: order.pickupRecorded || (order.isBulkPickup && order.items.isEmpty && order.pickupCount > 0)
+              ? 'Collected (${order.pickupCount})'
+              : order.isBulkPickup && order.items.isEmpty
+                  ? 'Items'
+                  : 'Items (${order.itemCount})',
           children: [
             if (order.isBulkPickup && order.items.isEmpty)
-              Text('Bulk pickup: count every piece when you collect it. The store counts again and bills the order.',
+              Text(
+                  order.pickupCount > 0
+                      ? '${order.pickupCount} piece${order.pickupCount == 1 ? '' : 's'} counted at pickup. The store counts again and bills the order.'
+                      : 'Bulk pickup: count every piece when you collect it. The store counts again and bills the order.',
                   style: text.bodyMedium?.copyWith(color: AppColors.textMuted)),
             for (final i in order.items)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SizedBox(width: 36, child: Text('${i.quantity}×', style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(i.name, style: text.bodyLarge),
-                      if (i.options.isNotEmpty) Text(i.options, style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
-                      if ((i.note ?? '').isNotEmpty) Text(i.note!, style: text.bodySmall?.copyWith(color: AppColors.textMuted, fontStyle: FontStyle.italic)),
-                    ]),
-                  ),
-                ]),
-              ),
+              if (!order.pickupRecorded || i.quantity > 0 || (i.pickupQuantity ?? 0) > 0) _ItemLine(item: i, afterPickup: order.pickupRecorded),
           ],
         ),
-        if (const [OrderStage.atStore, OrderStage.delivery, OrderStage.done].contains(order.stage)) _BillSection(order: order),
+        if (order.priceFinal && const [OrderStage.atStore, OrderStage.delivery, OrderStage.done].contains(order.stage)) _BillSection(order: order),
         if (order.store != null)
           _Section(
             title: 'Store',
@@ -173,6 +174,47 @@ class _Detail extends StatelessWidget {
             ],
           ),
       ],
+    );
+  }
+}
+
+/// One garment line. After pickup it shows the count collected, and how that compares with the order.
+class _ItemLine extends StatelessWidget {
+  const _ItemLine({required this.item, required this.afterPickup});
+
+  final OrderItem item;
+  final bool afterPickup;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final count = afterPickup ? (item.pickupQuantity ?? 0) : item.quantity;
+    final String? compare = !afterPickup
+        ? null
+        : item.quantity == 0
+            ? 'Added at pickup'
+            : count == 0
+                ? 'Not collected · ordered ${item.quantity}'
+                : count != item.quantity
+                    ? 'Ordered ${item.quantity}'
+                    : null;
+    final muted = afterPickup && count == 0;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(
+          width: 36,
+          child: Text('$count×', style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700, color: muted ? AppColors.textMuted : null)),
+        ),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(item.name, style: text.bodyLarge?.copyWith(color: muted ? AppColors.textMuted : null)),
+            if (compare != null) Text(compare, style: text.bodySmall?.copyWith(color: const Color(0xFF92400E))),
+            if (item.options.isNotEmpty) Text(item.options, style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
+            if ((item.note ?? '').isNotEmpty) Text(item.note!, style: text.bodySmall?.copyWith(color: AppColors.textMuted, fontStyle: FontStyle.italic)),
+          ]),
+        ),
+      ]),
     );
   }
 }

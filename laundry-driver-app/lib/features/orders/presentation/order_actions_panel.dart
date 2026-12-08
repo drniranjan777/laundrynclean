@@ -78,11 +78,27 @@ class OrderActionsPanel extends ConsumerWidget {
         () => _sheet(context, PickedUpSheet(order: order)),
       );
     } else if (order.status == 'picked_up') {
-      content = PrimaryButton(
-        label: 'Handed to store',
-        onPressed: () => _simple(context, ref,
-            title: 'Handed to store?', body: 'Confirm the clothes are with ${order.store?.name ?? 'the store'}.', status: 'in_process', done: 'Marked as handed to the store'),
-      );
+      // Until the handover the partner can still correct what was collected; the store then counts and prices it
+      content = Row(children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: () => _sheet(context, PickedUpSheet(order: order, editing: true)),
+            icon: const Icon(Icons.edit_outlined),
+            label: const Text('Edit items'),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: FilledButton(
+            onPressed: () => _simple(context, ref,
+                title: 'Handed to store?',
+                body: 'Confirm the clothes are with ${order.store?.name ?? 'the store'}. After this the store counts and prices them, and you can no longer edit the items.',
+                status: 'in_process',
+                done: 'Marked as handed to the store'),
+            child: const Text('Handed to store'),
+          ),
+        ),
+      ]);
     } else if (order.status == 'in_process') {
       content = Text('At the store. It moves to your Deliveries once the store marks it ready.',
           textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: AppColors.textMuted));
@@ -180,11 +196,13 @@ Future<void> openInvoice(BuildContext context, WidgetRef ref, String orderId) as
 }
 
 /// Picked up: the garments collected, each with its service and any remark (the store prices them), or just a
-/// count for bags. Optional note and photo.
+/// count for bags. Optional note and photo. With [editing], corrects a pickup already recorded (until the
+/// clothes are handed to the store): it starts from the recorded counts and saves them again.
 class PickedUpSheet extends ConsumerStatefulWidget {
-  const PickedUpSheet({super.key, required this.order});
+  const PickedUpSheet({super.key, required this.order, this.editing = false});
 
   final DriverOrder order;
+  final bool editing;
 
   @override
   ConsumerState<PickedUpSheet> createState() => _PickedUpSheetState();
@@ -193,9 +211,12 @@ class PickedUpSheet extends ConsumerStatefulWidget {
 class _PickedUpSheetState extends ConsumerState<PickedUpSheet> {
   late final List<PickupLine> _lines = [
     for (final i in widget.order.items)
-      PickupLine(itemId: i.itemId, name: i.name, serviceId: i.serviceId, quantity: i.pickupQuantity ?? i.quantity, remarks: i.note ?? ''),
+      // Skip a garment added at pickup and then set to 0: nothing of it was ordered or collected
+      if (i.quantity > 0 || (i.pickupQuantity ?? 0) > 0)
+        PickupLine(itemId: i.itemId, name: i.name, serviceId: i.serviceId, quantity: i.pickupQuantity ?? i.quantity, remarks: i.note ?? ''),
   ];
-  late int _count = widget.order.itemCount; // count-only mode (no garment lines)
+  // Count-only mode (no garment lines): an edit starts from the count recorded at pickup
+  late int _count = widget.editing && widget.order.pickupCount > 0 ? widget.order.pickupCount : widget.order.itemCount;
   final _note = TextEditingController();
   ProofPhoto? _photo;
   bool _saving = false;
@@ -237,7 +258,7 @@ class _PickedUpSheetState extends ConsumerState<PickedUpSheet> {
       await actions.setStatus(widget.order.id, 'picked_up', itemCount: _pieces, note: _note.text, photo: _photo);
       if (!mounted) return;
       Navigator.pop(context);
-      _toast(context, 'Picked up $_pieces piece${_pieces == 1 ? '' : 's'}');
+      _toast(context, '${widget.editing ? 'Pickup updated' : 'Picked up'} · $_pieces piece${_pieces == 1 ? '' : 's'}');
     } on ApiException catch (e) {
       if (mounted) _toast(context, e.message);
     } finally {
@@ -252,7 +273,13 @@ class _PickedUpSheetState extends ConsumerState<PickedUpSheet> {
     final cat = catalogue.value;
     final expected = widget.order.itemCount;
     final mismatch = widget.order.items.isNotEmpty && _pieces != expected;
-    return _SheetFrame(title: 'Picked up', children: [
+    return _SheetFrame(title: widget.editing ? 'Edit pickup' : 'Picked up', children: [
+      if (widget.editing)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text('Correct the garments you collected. You can edit until you hand the clothes to the store.',
+              style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
+        ),
       if (_lines.isEmpty) ...[
         Row(children: [
           Expanded(child: Text('Pieces collected', style: text.titleSmall)),
@@ -282,10 +309,15 @@ class _PickedUpSheetState extends ConsumerState<PickedUpSheet> {
         ),
       ),
       const SizedBox(height: 12),
-      TextField(controller: _note, maxLength: 500, maxLines: 2, decoration: const InputDecoration(hintText: 'Note (e.g. stain on one shirt)', isDense: true)),
-      PhotoPicker(photo: _photo, onChanged: (p) => setState(() => _photo = p), label: 'Photo of the clothes (optional)'),
+      TextField(
+        controller: _note,
+        maxLength: 500,
+        maxLines: 2,
+        decoration: InputDecoration(hintText: widget.editing ? 'What changed (e.g. one more shirt found)' : 'Note (e.g. stain on one shirt)', isDense: true),
+      ),
+      PhotoPicker(photo: _photo, onChanged: (p) => setState(() => _photo = p), label: widget.editing ? 'New photo (optional)' : 'Photo of the clothes (optional)'),
       const SizedBox(height: 16),
-      PrimaryButton(label: 'Confirm pickup', loading: _saving, onPressed: _save),
+      PrimaryButton(label: widget.editing ? 'Save changes' : 'Confirm pickup', loading: _saving, onPressed: _save),
     ]);
   }
 }
