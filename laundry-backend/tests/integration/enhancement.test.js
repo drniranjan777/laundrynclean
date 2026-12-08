@@ -303,6 +303,24 @@ describe('TC02 Pickup with dry cleaning: 3 shirts and 2 trousers', () => {
     const res = await as(generateToken({ id: stranger.id, role: 'driver' })).put(`/drivers/orders/${S.pickup}/pickup-items`, { items: [{ itemId: shirt.id, quantity: 9 }] });
     expect(res.status).toBe(404);
   });
+
+  test('the partner edits the pickup before handing it over; the store sees the latest count and the earlier note', async () => {
+    const d = as(driverToken);
+    const lines = (shirts) => ({ items: [{ itemId: shirt.id, serviceId: dryClean.id, quantity: shirts }, { itemId: trousers.id, serviceId: dryClean.id, quantity: 2 }] });
+    const mine = async () => (await d.get('/drivers/my-orders')).body.data.find(o => o.id === S.pickup);
+
+    // One more shirt found in the bag
+    expect((await d.put(`/drivers/orders/${S.pickup}/pickup-items`, lines(4))).status).toBe(200);
+    expect((await d.patch(`/drivers/orders/${S.pickup}/status`, { status: 'picked_up', itemCount: 6, note: 'One more shirt in the bag' })).status).toBe(200);
+    expect(await mine()).toMatchObject({ status: 'picked_up', pickupCount: 6 });
+
+    // Corrected back to 3 shirts, without repeating the note
+    expect((await d.put(`/drivers/orders/${S.pickup}/pickup-items`, lines(3))).status).toBe(200);
+    expect((await d.patch(`/drivers/orders/${S.pickup}/status`, { status: 'picked_up', itemCount: 5 })).status).toBe(200);
+    expect(await mine()).toMatchObject({ status: 'picked_up', pickupCount: 5 });
+    const sheet = await as(adminToken).get(`/admin/receiving/${S.pickup}`);
+    expect(sheet.body.data.pickupReport).toMatchObject({ count: 5, note: 'One more shirt in the bag', edited: true });
+  });
 });
 
 describe('TC03 Branch receiving', () => {
@@ -317,6 +335,9 @@ describe('TC03 Branch receiving', () => {
     expect(res.body.data.status).toBe('in_process');
     const again = await as(adminToken).post(`/admin/receiving/${S.pickup}/verify`, { lines });
     expect(again.status).toBe(409);
+    // Once the store has the clothes, the partner can't change the pickup any more
+    const late = await as(driverToken).put(`/drivers/orders/${S.pickup}/pickup-items`, { items: [{ itemId: shirt.id, serviceId: dryClean.id, quantity: 9 }] });
+    expect(late.status).toBe(409);
   });
 
   test('mismatch: a reason is required, approval is required before pricing, and the original counts are kept', async () => {

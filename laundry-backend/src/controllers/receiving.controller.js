@@ -73,14 +73,26 @@ const search = async (req, res, next) => {
   }
 };
 
-/** What the partner reported at pickup: the latest picked_up event's piece count, note and photo */
+/**
+ * What the partner reported at pickup: the piece count from the latest picked_up event (the partner can edit the
+ * pickup until it is handed to the store), and the latest note and photo given (an edit may not repeat them).
+ */
 const pickupReport = async (bookingId) => {
-  const event = await BookingEvent.findOne({
+  const events = await BookingEvent.findAll({
     where: { bookingId, toStatus: 'picked_up' },
     include: [{ model: User, as: 'actor', attributes: ['id', 'name'] }],
     order: [['created_at', 'DESC']],
   });
-  return event ? { count: event.itemCount, note: event.note, photoUrl: event.photoUrl, by: event.actor?.name || null, at: event.get('created_at') } : null;
+  if (!events.length) return null;
+  const [latest] = events;
+  return {
+    count: latest.itemCount,
+    note: events.find(e => e.note)?.note || null,
+    photoUrl: events.find(e => e.photoUrl)?.photoUrl || null,
+    by: latest.actor?.name || null,
+    at: latest.get('created_at'),
+    edited: events.length > 1,
+  };
 };
 
 /** GET /admin/receiving/:id — the verification sheet for an order */

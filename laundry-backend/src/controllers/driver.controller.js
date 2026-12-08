@@ -383,6 +383,17 @@ const getMyOrders = async (req, res, next) => {
       failuresByBooking.get(f.bookingId).push(f);
     }
 
+    // The latest piece count given at pickup (a count-only bulk pickup has no garment lines to add up)
+    const pickupEvents = bookings.length
+      ? await BookingEvent.findAll({
+        where: { bookingId: bookings.map(b => b.id), toStatus: 'picked_up', itemCount: { [Op.ne]: null } },
+        attributes: ['bookingId', 'itemCount'],
+        order: [['created_at', 'DESC']],
+      })
+      : [];
+    const pickedCount = new Map();
+    for (const e of pickupEvents) if (!pickedCount.has(e.bookingId)) pickedCount.set(e.bookingId, e.itemCount);
+
     const orders = bookings.map((b) => {
       const { user, location, ...json } = b.toJSON();
       const bookingItems = itemsByBooking.get(b.id) || [];
@@ -398,8 +409,10 @@ const getMyOrders = async (req, res, next) => {
         },
         store: location || null,
         amountToCollect: cashDue(b),
-        // Pieces the partner recorded at pickup, and the invoice / balance for the delivery
-        pickupCount: bookingItems.reduce((sum, i) => sum + (i.pickupQuantity || 0), 0),
+        // Pieces the partner recorded at pickup (garment lines, else the count given), and the invoice / balance
+        pickupCount: bookingItems.some(i => i.pickupQuantity !== null && i.pickupQuantity !== undefined)
+          ? bookingItems.reduce((sum, i) => sum + (i.pickupQuantity || 0), 0)
+          : pickedCount.get(b.id) ?? 0,
         ...paymentSummary(b),
         failedAttempts: (failuresByBooking.get(b.id) || []).length,
         lastFailure: (() => {

@@ -311,6 +311,17 @@ const deletePromo = async (req, res, next) => {
 
 // ========== SERVICEABLE PINCODES ==========
 
+// The admin list: every pincode, inactive ones too, with the store that serves it.
+// (The public /location/serviceable-areas list leaves out the store and inactive pincodes.)
+const listPincodes = async (req, res, next) => {
+  try {
+    const areas = await ServiceablePincode.findAll({ order: [['city', 'ASC'], ['pincode', 'ASC']] });
+    return sendSuccess(res, 200, 'Serviceable areas fetched', areas);
+  } catch (error) {
+    next(error);
+  }
+};
+
 const createPincode = async (req, res, next) => {
   try {
     const { pincode, city, state, area, deliveryDays, minimumOrder, locationId } = req.body;
@@ -450,7 +461,7 @@ module.exports = {
   createPlan, updatePlan, deletePlan,
   createPackage, updatePackage, deletePackage,
   createPromo, updatePromo, deletePromo,
-  createPincode, updatePincode, deletePincode,
+  listPincodes, createPincode, updatePincode, deletePincode,
   createContent, updateContent, deleteContent,
   createFaq, updateFaq, deleteFaq,
 };

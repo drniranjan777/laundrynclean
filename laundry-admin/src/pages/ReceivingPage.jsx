@@ -165,6 +165,7 @@ function ReceivingSheet({ id }) {
         <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 mb-4 text-sm text-blue-900 flex flex-wrap gap-x-4 gap-y-1">
           <span><b>Partner count at pickup:</b> {data.pickupReport.count ?? '—'} pieces</span>
           {data.pickupReport.by && <span>by {data.pickupReport.by}</span>}
+          {data.pickupReport.edited && <span className="font-medium">· edited by the partner before handover</span>}
           {data.pickupReport.note && <span>“{data.pickupReport.note}”</span>}
           {data.pickupReport.photoUrl && <a href={data.pickupReport.photoUrl} target="_blank" rel="noreferrer" className="underline">Photo</a>}
         </div>

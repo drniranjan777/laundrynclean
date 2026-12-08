@@ -169,6 +169,7 @@ router.put('/promos/:id', adminManage.updatePromo);
 router.delete('/promos/:id', adminManage.deletePromo);
 
 // Serviceable Pincodes CRUD
+router.get('/pincodes', adminManage.listPincodes);
 router.post('/pincodes', adminManage.createPincode);
 router.put('/pincodes/:id', adminManage.updatePincode);
 router.delete('/pincodes/:id', adminManage.deletePincode);

@@ -18,7 +18,8 @@ export default function PincodesPage() {
   const fetchAreas = async () => {
     setLoading(true);
     try {
-      const res = await api.get('/location/serviceable-areas');
+      // The admin list carries each pincode's store (the public list doesn't) and includes inactive pincodes
+      const res = await api.get('/admin/pincodes');
       setAreas(res.data || []);
     } catch (err) {
       toast.error('Failed to fetch areas');
@@ -27,7 +28,8 @@ export default function PincodesPage() {
     }
   };
 
-  const shown = selectedId ? areas.filter(a => a.locationId === selectedId) : areas;
+  // With a store picked: its pincodes, plus any not yet assigned to a store so they can be assigned
+  const shown = selectedId ? areas.filter(a => a.locationId === selectedId || !a.locationId) : areas;
 
   const resetForm = () => {
     setForm({ pincode: '', city: '', state: '', area: '', deliveryDays: '2', minimumOrder: '99', locationId: selectedId || '' });
@@ -127,7 +129,10 @@ export default function PincodesPage() {
               ) : (
                 shown.map((a) => (
                   <tr key={a.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 font-mono font-medium">{a.pincode}</td>
+                    <td className="px-4 py-3 font-mono font-medium">
+                      {a.pincode}
+                      {a.isActive === false && <span className="ml-2 font-sans text-xs font-normal text-gray-400">Inactive</span>}
+                    </td>
                     <td className="px-4 py-3">{a.area || '—'}</td>
                     <td className="px-4 py-3">{storeName(a.locationId) || <span className="text-orange-500 text-xs">Not assigned</span>}</td>
                     <td className="px-4 py-3 hidden md:table-cell">{a.city}</td>
