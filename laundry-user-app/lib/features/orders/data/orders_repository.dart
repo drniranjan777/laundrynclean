@@ -135,6 +135,10 @@ class Order {
     this.estimatedDelivery,
     this.notes,
     this.invoiceNumber,
+    this.hasInvoice = false,
+    this.amountPaid = 0,
+    this.balanceDue = 0,
+    this.paymentState,
     this.address,
     this.timeline = const [],
   });
@@ -160,6 +164,10 @@ class Order {
   final String? estimatedDelivery;
   final String? notes;
   final String? invoiceNumber;
+  final bool hasInvoice; // an issued invoice the customer can open (detail only)
+  final double amountPaid; // detail only
+  final double balanceDue; // detail only
+  final String? paymentState; // unpaid | partially_paid | paid | overpaid | refunded (detail only)
   final OrderAddress? address; // detail only
   final List<TimelineEvent> timeline; // detail only
 
@@ -189,7 +197,7 @@ class Order {
       'cash' => 'Cash',
       _ => paymentMethod.isEmpty ? 'Payment' : paymentMethod[0].toUpperCase() + paymentMethod.substring(1),
     };
-    final state = switch (paymentStatus) {
+    final state = paymentState == 'partially_paid' ? 'Part paid' : switch (paymentStatus) {
       'paid' => 'Paid',
       'refunded' => 'Refunded',
       'failed' => 'Failed',
@@ -219,7 +227,11 @@ class Order {
         createdAt: DateTime.tryParse(json['created_at'] as String? ?? json['createdAt'] as String? ?? ''),
         estimatedDelivery: json['estimatedDeliveryDate'] as String?,
         notes: json['notes'] as String?,
-        invoiceNumber: json['invoiceNumber'] as String?,
+        invoiceNumber: (json['invoice'] is Map ? json['invoice']['invoiceNumber'] as String? : null) ?? json['invoiceNumber'] as String?,
+        hasInvoice: json['invoice'] is Map,
+        amountPaid: json['payment'] is Map ? toDouble(json['payment']['amountPaid']) : 0,
+        balanceDue: json['payment'] is Map ? toDouble(json['payment']['balanceDue']) : 0,
+        paymentState: json['payment'] is Map ? json['payment']['paymentState'] as String? : null,
         address: json['address'] is Map<String, dynamic> ? OrderAddress.fromJson(json['address'] as Map<String, dynamic>) : null,
         timeline: ((json['timeline'] as List?) ?? const []).cast<Map<String, dynamic>>().map(TimelineEvent.fromJson).toList(),
       );
@@ -258,6 +270,10 @@ class OrdersRepository {
       });
 
   Future<Order> detail(String id) => _call(() async => Order.fromJson(unwrap<Map<String, dynamic>>(await _dio.get<dynamic>('/bookings/$id'))));
+
+  /// A short-lived link to the order's invoice page (view, save as PDF, print or share).
+  Future<String> invoiceUrl(String id) =>
+      _call(() async => unwrap<Map<String, dynamic>>(await _dio.get<dynamic>('/bookings/$id/invoice-link'))['url'] as String);
 
   /// Returns the backend's message ("Booking cancelled. ₹420 refunded to your wallet").
   Future<String> cancel(String id) => _call(() async {

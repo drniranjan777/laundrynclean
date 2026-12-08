@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/network/api_exception.dart';
 import '../../../core/router/app_router.dart';
@@ -110,6 +111,17 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     }
   }
 
+  /// Opens the invoice page in the phone's browser (it can be saved as PDF, printed or shared from there).
+  Future<void> _viewInvoice(Order order) async {
+    try {
+      final url = await ref.read(ordersRepositoryProvider).invoiceUrl(order.id);
+      final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      if (!ok && mounted) _toast("Couldn't open the invoice on this phone");
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
+    }
+  }
+
   void _help(Order order) {
     final config = ref.read(appConfigProvider);
     final storePhone = order.storePhone;
@@ -197,7 +209,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                 _PickupCard(order: o),
               ],
               const SizedBox(height: 12),
-              _BillCard(order: o),
+              _BillCard(order: o, onViewInvoice: o.hasInvoice ? () => _viewInvoice(o) : null),
             ],
           ),
         ),
@@ -517,9 +529,10 @@ class _PickupCard extends StatelessWidget {
 }
 
 class _BillCard extends StatelessWidget {
-  const _BillCard({required this.order});
+  const _BillCard({required this.order, this.onViewInvoice});
 
   final Order order;
+  final VoidCallback? onViewInvoice;
 
   @override
   Widget build(BuildContext context) {
@@ -545,6 +558,11 @@ class _BillCard extends StatelessWidget {
           if (order.gstAmount > 0) KeyValueRow('GST', rupees(order.gstAmount)),
           const Divider(height: 18),
           KeyValueRow('Total', rupees(order.total), bold: true),
+          // Part payments (an advance at the store, or a balance after the clothes were re-counted)
+          if (order.amountPaid > 0 && order.balanceDue > 0) ...[
+            KeyValueRow('Paid', rupees(order.amountPaid), valueColor: green),
+            KeyValueRow('Balance due', rupees(order.balanceDue), bold: true),
+          ],
           const SizedBox(height: 8),
           Row(children: [
             Icon(order.paymentMethod == 'wallet' ? Icons.account_balance_wallet_outlined : Icons.payments_outlined, size: 18, color: AppColors.textMuted),
@@ -554,6 +572,14 @@ class _BillCard extends StatelessWidget {
           if (order.invoiceNumber != null) ...[
             const SizedBox(height: 4),
             Text('Invoice ${order.invoiceNumber}', style: text.bodySmall?.copyWith(color: AppColors.textMuted)),
+          ],
+          if (onViewInvoice != null) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: onViewInvoice,
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: const Text('View invoice'),
+            ),
           ],
         ],
       ]),
