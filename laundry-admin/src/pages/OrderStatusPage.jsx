@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import {
@@ -296,6 +297,9 @@ const btn = {
 const Action = ({ tone = 'primary', onClick, children, title }) => (
   <button onClick={onClick} title={title} className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${btn[tone]}`}>{children}</button>
 );
+const LinkAction = ({ tone = 'ghost', to, children, title }) => (
+  <Link to={to} title={title} className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${btn[tone]}`}>{children}</Link>
+);
 
 function OrderCard({ booking, tab, isAdmin, store, drivers, assigning, onAssignStart, onAssignCancel, onAssign, onMove, onDialog }) {
   const s = booking.status;
@@ -352,6 +356,11 @@ function OrderCard({ booking, tab, isAdmin, store, drivers, assigning, onAssignS
 
         <div className="flex items-center gap-2 flex-wrap lg:justify-end">
           <Action tone="ghost" onClick={() => onDialog('history')} title="Order history"><HiOutlineClipboardList className="w-4 h-4" />History</Action>
+          {['picked_up', 'in_process'].includes(s) && !booking.verificationStatus && !isStore && (
+            <LinkAction tone="amber" to={`/receiving/${booking.id}`} title="Count the clothes received at the store">Receive</LinkAction>
+          )}
+          {booking.verificationStatus === 'discrepancy' && <LinkAction tone="amber" to={`/receiving/${booking.id}`} title="Approve the count difference">Approve count</LinkAction>}
+          {s !== 'cancelled' && <LinkAction to={`/billing/${booking.id}`} title="Garments, tags, invoice and payments">Garments &amp; bill</LinkAction>}
           {canBill && <Action tone="amber" onClick={() => onDialog('bill')} title="Enter the counted items"><HiOutlineCalculator className="w-4 h-4" />{unbilled ? 'Bill items' : 'Edit bill'}</Action>}
 
           {canAssign && (assigning ? (

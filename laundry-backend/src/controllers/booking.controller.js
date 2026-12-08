@@ -19,6 +19,22 @@ const { staffOrderFilters } = require('../utils/booking-filters');
 const { listDates, listSlots, assertBookable } = require('../services/pickup-availability.service');
 const { ruleFor, chargesFor } = require('../services/delivery-charge.service');
 const { ORDER_STATUS, ORDER_STATUS_BACKWARD } = require('../utils/constants');
+const ledger = require('../services/payment-ledger.service');
+const { issueInvoice, invoiceBlocker, invoiceView } = require('../services/invoice.service');
+const { Invoice } = require('../models/billing.model');
+const { toPaise } = require('../utils/money');
+const logger = require('../utils/logger');
+
+/** Issue an order's invoice after its transaction commits; a failure is logged, never fails the order */
+const autoInvoice = async (booking) => {
+  if (invoiceBlocker(booking)) return null;
+  try {
+    return (await issueInvoice(booking.id)).invoice;
+  } catch (error) {
+    logger.warn(`Invoice for order ${booking.orderNumber} not issued: ${error.message}`);
+    return null;
+  }
+};
 
 /**
  * GET /api/v1/bookings/available-dates[?addressId=|?pincode=]
@@ -203,6 +219,7 @@ const confirmBooking = async (req, res, next) => {
       status: needsOnlinePayment ? 'pending' : 'confirmed',
       customerName: customer?.name || address.fullName,
       customerPhone: customer?.phone || address.phone,
+      orderSource: 'app',
       notes,
       disclaimerAccepted: disclaimerAccepted || false,
       estimatedDeliveryDate: estDelivery.toISOString().split('T')[0],
@@ -222,6 +239,7 @@ const confirmBooking = async (req, res, next) => {
     // If wallet payment, debit wallet
     if (paymentMethod === 'wallet') {
       await debitWallet(req.user.id, total, booking.id, t, { description: `Payment for order #${booking.orderNumber}` });
+      if (total > 0) await ledger.recordPayment(booking, { amount: total, method: 'wallet', source: 'wallet', reference: `Wallet · order ${booking.orderNumber}` }, t);
     }
 
     // Promo usage is counted now for wallet/COD orders, or once an online payment is verified
@@ -241,6 +259,9 @@ const confirmBooking = async (req, res, next) => {
 
     await t.commit();
 
+    // Prices are final for an app order, so its invoice is issued now (card/UPI: once the payment is verified)
+    const invoice = await autoInvoice(booking);
+
     return sendSuccess(res, 201, 'Order placed successfully', {
       booking: {
         id: booking.id,
@@ -258,6 +279,7 @@ const confirmBooking = async (req, res, next) => {
         total: parseFloat(booking.total),
         paymentStatus: booking.paymentStatus,
         estimatedDeliveryDate: booking.estimatedDeliveryDate,
+        invoiceNumber: invoice?.invoiceNumber || null,
       },
       // Present for card/UPI: open Razorpay Checkout with this, then call /bookings/:id/verify-payment
       payment,
@@ -302,21 +324,30 @@ const verifyBookingPayment = async (req, res, next) => {
       await t.rollback();
       return sendError(res, 400, 'Payment does not belong to this booking');
     }
-    if (order.amount !== paymentService.toPaise(booking.total)) {
+    // The Razorpay order was created for the balance due (the full total unless part was paid already)
+    const due = toPaise(booking.total) - toPaise(booking.amountPaid);
+    if (order.amount !== due) {
       await t.rollback();
-      return sendError(res, 400, 'Paid amount does not match the order total');
+      return sendError(res, 400, 'Paid amount does not match the amount due');
     }
 
-    booking.paymentStatus = 'paid';
-    if (booking.status === 'pending') booking.status = 'confirmed';
+    // Recorded by Razorpay payment id, so the webhook for the same payment won't add it again
+    const recorded = await ledger.recordPayment(booking, {
+      amount: order.amount / 100, method: 'razorpay', source: 'online', gatewayOrderId: req.body.razorpayOrderId, gatewayPaymentId: req.body.razorpayPaymentId,
+    }, t);
+    const wasPending = booking.status === 'pending';
+    if (booking.paymentStatus === 'paid' && wasPending) booking.status = 'confirmed';
     await booking.save({ transaction: t });
 
-    if (booking.promoCodeId) {
+    if (booking.promoCodeId && wasPending && !recorded.duplicate) {
       await markPromoUsed(req.user.id, booking.promoCodeId, t);
     }
 
     await t.commit();
-    return sendSuccess(res, 200, 'Payment verified', { id: booking.id, status: booking.status, paymentStatus: booking.paymentStatus });
+    const invoice = await autoInvoice(booking);
+    return sendSuccess(res, 200, 'Payment verified', {
+      id: booking.id, status: booking.status, paymentStatus: booking.paymentStatus, ...ledger.paymentSummary(booking), invoiceNumber: invoice?.invoiceNumber || booking.invoiceNumber || null,
+    });
   } catch (error) {
     await t.rollback();
     next(error);
@@ -411,7 +442,8 @@ const getBookingById = async (req, res, next) => {
     if (!booking || !canAccessLocation(req, booking.locationId)) return sendError(res, 404, 'Booking not found');
     // When each step happened (status changes recorded by staff and the driver app)
     const timeline = await customerTimeline(booking.id);
-    return sendSuccess(res, 200, 'Booking fetched', { ...booking.toJSON(), timeline });
+    const invoice = await Invoice.findOne({ where: { bookingId: booking.id, status: 'issued' }, attributes: ['id', 'invoiceNumber', 'total', 'issuedAt'] });
+    return sendSuccess(res, 200, 'Booking fetched', { ...booking.toJSON(), timeline, payment: ledger.paymentSummary(booking), invoice });
   } catch (error) {
     next(error);
   }
@@ -547,4 +579,39 @@ const updateBookingStatus = async (req, res, next) => {
   }
 };
 
-module.exports = { getAvailableDates, getTimeSlots, confirmBooking, verifyBookingPayment, getBookings, getBookingById, cancelBooking, updateBookingStatus };
+/**
+ * GET /api/v1/bookings/:id/invoice — the customer's invoice for their own order (with payments)
+ * GET /api/v1/bookings/:id/invoice-link — a 30-minute link to the printable invoice (view, save as PDF, share)
+ */
+const ownInvoice = async (req) => {
+  const where = { id: req.params.id };
+  if (!isStaff(req.user)) where.userId = req.user.id;
+  const booking = await Booking.findOne({ where });
+  if (!booking || !canAccessLocation(req, booking.locationId)) return { error: [404, 'Booking not found'] };
+  const invoice = await Invoice.findOne({ where: { bookingId: booking.id, status: 'issued' } });
+  if (!invoice) return { error: [404, invoiceBlocker(booking) ? `Invoice not ready: ${invoiceBlocker(booking)}` : 'Invoice not ready yet'] };
+  return { booking, invoice };
+};
+
+const getMyInvoice = async (req, res, next) => {
+  try {
+    const { error, invoice } = await ownInvoice(req);
+    if (error) return sendError(res, ...error);
+    return sendSuccess(res, 200, 'Invoice fetched', await invoiceView(invoice));
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getMyInvoiceLink = async (req, res, next) => {
+  try {
+    const { error, invoice } = await ownInvoice(req);
+    if (error) return sendError(res, ...error);
+    const { invoiceLink } = require('./billing.controller');
+    return sendSuccess(res, 200, 'Invoice link', { invoiceNumber: invoice.invoiceNumber, url: invoiceLink(req, invoice.id, { size: req.query.size }), expiresInMinutes: 30 });
+  } catch (error) {
+    next(error);
+  }
+};
+
+module.exports = { getMyInvoice, getMyInvoiceLink, getAvailableDates, getTimeSlots, confirmBooking, verifyBookingPayment, getBookings, getBookingById, cancelBooking, updateBookingStatus };

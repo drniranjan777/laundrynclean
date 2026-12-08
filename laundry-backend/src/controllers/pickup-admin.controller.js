@@ -607,6 +607,9 @@ const billBooking = async (req, res, next) => {
       note: `${quantity} piece${quantity === 1 ? '' : 's'} · subtotal ₹${subtotal}${charges.deliveryFee ? ` + ₹${charges.deliveryFee} pickup & delivery` : ''}${discount ? ` − ₹${discount} member discount` : ''}`,
     }, { transaction: t });
     await audit(req, { action: 'booking.bill', entity: 'booking', entityId: booking.id, before, after: { subtotal, deliveryFee: charges.deliveryFee, discount, total, items: rows.length } }, t);
+    // The bill is final now: keep the payment position in step and issue (or correct) the invoice
+    await syncBookingPayment(booking, t);
+    const invoiceResult = await syncInvoiceAfterPricing(booking, { actorId: req.user.id, reason: 'Pickup bill corrected', transaction: t });
     await t.commit();
 
     return sendSuccess(res, 200, `Order ${booking.orderNumber} billed: ₹${total}`, {
@@ -619,6 +622,7 @@ const billBooking = async (req, res, next) => {
       total,
       rule: charges.rule,
       items: rows,
+      invoiceNumber: invoiceResult?.invoice?.invoiceNumber || null,
     });
   } catch (error) {
     await t.rollback();
@@ -674,6 +678,9 @@ const pickupSummary = async (req, res, next) => {
     next(error);
   }
 };
+
+const { syncBookingPayment } = require('../services/payment-ledger.service');
+const { syncInvoiceAfterPricing } = require('../services/invoice.service');
 
 module.exports = {
   getPickupSettings, updatePickupSettings,

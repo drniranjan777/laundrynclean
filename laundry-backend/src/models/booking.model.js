@@ -240,6 +240,46 @@ const Booking = sequelize.define('Booking', {
     defaultValue: false,
     field: 'barcode_printed',
   },
+  // Captured payments minus refunds (payments ledger); balance due = total - amountPaid
+  amountPaid: {
+    type: DataTypes.DECIMAL(10, 2),
+    defaultValue: 0,
+    field: 'amount_paid',
+  },
+  // app | pickup | pos | partner_app | admin
+  orderSource: {
+    type: DataTypes.STRING(20),
+    allowNull: true,
+    field: 'order_source',
+  },
+  // Branch receiving: when the store physically verified the clothes, and by whom
+  receivedAt: {
+    type: DataTypes.DATE,
+    allowNull: true,
+    field: 'received_at',
+  },
+  receivedById: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    field: 'received_by_id',
+  },
+  // null (not received yet) | verified | discrepancy (waiting for a manager) | approved
+  verificationStatus: {
+    type: DataTypes.STRING(20),
+    allowNull: true,
+    field: 'verification_status',
+  },
+  // null (priced at booking) | pending (garment pricing open) | finalized
+  pricingStatus: {
+    type: DataTypes.STRING(20),
+    allowNull: true,
+    field: 'pricing_status',
+  },
+  pricingFinalizedAt: {
+    type: DataTypes.DATE,
+    allowNull: true,
+    field: 'pricing_finalized_at',
+  },
 }, {
   tableName: 'bookings',
   timestamps: true,
@@ -303,6 +343,32 @@ const BookingItem = sequelize.define('BookingItem', {
     type: DataTypes.STRING,
     allowNull: true,
     unique: true, // Unique barcode per item for tracking
+  },
+  serviceId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    field: 'service_id',
+  },
+  // Pieces the partner collected, and pieces the branch counted on receiving
+  pickupQuantity: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    field: 'pickup_quantity',
+  },
+  receivedQuantity: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    field: 'received_quantity',
+  },
+  receiveCondition: {
+    type: DataTypes.STRING(60),
+    allowNull: true,
+    field: 'receive_condition',
+  },
+  receiveNote: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+    field: 'receive_note',
   },
 }, {
   tableName: 'booking_items',

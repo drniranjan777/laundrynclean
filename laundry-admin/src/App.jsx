@@ -18,6 +18,11 @@ import GstSettingsPage from './pages/GstSettingsPage';
 import PosPage from './pages/PosPage';
 import LocationsPage from './pages/LocationsPage';
 import SchedulePickupPage from './pages/SchedulePickupPage';
+import ReceivingPage from './pages/ReceivingPage';
+import GarmentBillingPage from './pages/GarmentBillingPage';
+import InvoiceSettingsPage from './pages/InvoiceSettingsPage';
+import ServicesPage from './pages/ServicesPage';
+import IntegrationsPage from './pages/IntegrationsPage';
 import { useAuth } from './hooks/useAuth';
 
 function ProtectedRoute({ children }) {
@@ -62,6 +67,12 @@ export default function App() {
         <Route path="gst-settings" element={<AdminOnly><GstSettingsPage /></AdminOnly>} />
         <Route path="pos" element={<PosPage />} />
         <Route path="locations" element={<AdminOnly><LocationsPage /></AdminOnly>} />
+        <Route path="receiving" element={<ReceivingPage />} />
+        <Route path="receiving/:id" element={<ReceivingPage />} />
+        <Route path="billing/:id" element={<GarmentBillingPage />} />
+        <Route path="invoice-settings" element={<InvoiceSettingsPage />} />
+        <Route path="services" element={<AdminOnly><ServicesPage /></AdminOnly>} />
+        <Route path="integrations" element={<AdminOnly><IntegrationsPage /></AdminOnly>} />
       </Route>
     </Routes>
   );

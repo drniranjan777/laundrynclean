@@ -9,6 +9,9 @@ const posController = require('../controllers/pos.controller');
 const locationAdmin = require('../controllers/location-admin.controller');
 const orderWorkflow = require('../controllers/order-workflow.controller');
 const pickupAdmin = require('../controllers/pickup-admin.controller');
+const billing = require('../controllers/billing.controller');
+const receiving = require('../controllers/receiving.controller');
+const settings = require('../controllers/settings.controller');
 const { authenticate } = require('../middlewares/auth.middleware');
 const { authorize } = require('../middlewares/role.middleware');
 const { body } = require('express-validator');
@@ -63,8 +66,58 @@ router.patch('/pos/orders/:id/barcode-printed', posController.markBarcodePrinted
 router.post('/pos/scan-barcode', posController.scanBarcode);
 router.get('/pos/stats', posController.getOfflineStats);
 
+// Branch receiving: count what arrived against the pickup, record differences, approve them
+router.get('/receiving/search', receiving.search);
+router.get('/receiving/:id', receiving.getSheet);
+router.post('/receiving/:id/verify', receiving.verify);
+router.post('/receiving/:id/approve', receiving.approve);
+
+// Individual garments: list, add, split quantities, clone / duplicate, edit, remove, processing status, tags
+router.get('/bookings/:id/garments', billing.getGarments);
+router.post('/bookings/:id/garments', billing.addGarment);
+router.post('/bookings/:id/garments/expand', billing.expandGarments);
+router.patch('/bookings/:id/garments/status', billing.setGarmentsStatus);
+router.post('/bookings/:id/finalize-pricing', billing.finalizePricing);
+router.post('/bookings/:id/reopen-pricing', billing.reopenPricing);
+router.post('/bookings/:id/tags/print', billing.printTags);
+router.get('/garments/by-tag/:tag', billing.garmentByTag);
+router.post('/garments/:id/clone', billing.cloneGarment);
+router.patch('/garments/:id', billing.updateGarment);
+router.delete('/garments/:id', billing.removeGarment);
+router.patch('/garments/:id/status', billing.setGarmentStatus);
+
+// Invoices and payments
+router.post('/bookings/:id/invoice', billing.generateInvoice);
+router.get('/bookings/:id/invoice', billing.getInvoice);
+router.get('/bookings/:id/payments', billing.getPayments);
+router.post('/bookings/:id/payments', billing.collectPayment);
+router.post('/invoices/:id/link', billing.invoicePrintLink);
+router.post('/invoices/:id/cancel', billing.cancelInvoice);
+router.get('/invoices/missing', billing.missingInvoices);
+
+// Services (read), invoice & printing settings (managers: their own store's allowed fields)
+router.get('/services', settings.listServices);
+router.get('/invoice-settings', settings.getInvoiceSettings);
+router.put('/invoice-settings', settings.saveInvoiceSettings);
+router.post('/invoice-settings/preview', settings.previewSettings);
+
 // ===== Admin only =====
 router.use(authorize('admin'));
+
+// Service master and per-item service prices
+router.post('/services', settings.createService);
+router.put('/services/:id', settings.updateService);
+router.delete('/services/:id', settings.deleteService);
+router.get('/services/:id/prices', settings.getServicePrices);
+router.put('/services/:id/prices', settings.updateServicePrices);
+router.post('/invoice-settings/upload', settings.uploadBrandImage);
+router.post('/invoices/backfill', billing.backfillInvoices);
+router.post('/bookings/:id/refund-credit', billing.refundCredit);
+
+// Integrations: Razorpay and Twilio (secrets encrypted, never returned)
+router.get('/integrations', settings.getIntegrations);
+router.put('/integrations/:provider', settings.saveIntegration);
+router.post('/integrations/:provider/test', settings.testIntegration);
 
 // Locations, branch managers, per-location prices and pickup slot capacity
 router.post('/locations', locationAdmin.createLocation);

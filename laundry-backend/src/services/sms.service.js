@@ -1,60 +1,73 @@
+const crypto = require('crypto');
 const env = require('../config/env');
 const logger = require('../utils/logger');
+const { activeTwilio } = require('./integration.service');
+const twilio = require('./twilio.service');
 
 /**
- * Generate a 4-digit OTP (as per UI design)
+ * OTP delivery. With Twilio Verify enabled (Settings → Integrations), Twilio sends and checks the code and the
+ * database only marks that a verification is pending. Otherwise a 4-digit code is generated here, stored only
+ * as a keyed hash, and in development written to the server log. In production without a provider, sending
+ * fails loudly (it used to report success without sending anything).
  */
-const generateOtp = () => {
-  return Math.floor(1000 + Math.random() * 9000).toString();
+const PROVIDER_MARK = 'provider:twilio';
+
+/** Generate a 4-digit OTP (as per UI design) from a secure random source */
+const generateOtp = () => String(crypto.randomInt(1000, 10000));
+
+/** Keyed hash of an OTP for one number (the code itself is never stored) */
+const hashOtp = (phone, otp) => crypto.createHmac('sha256', env.JWT_SECRET).update(`otp:${phone}:${otp}`).digest('hex');
+
+/** Whether an entered OTP matches the stored hash (4-character values are codes stored before hashing) */
+const otpMatches = (phone, otp, stored) => {
+  if (!stored || !otp) return false;
+  const expected = stored.length === 4 ? Buffer.from(stored) : Buffer.from(stored, 'hex');
+  const actual = stored.length === 4 ? Buffer.from(String(otp)) : Buffer.from(hashOtp(phone, otp), 'hex');
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+};
+
+const maskPhone = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 4 ? `••••••${digits.slice(-4)}` : '••••';
 };
 
 /**
- * Send OTP via SMS provider
- * TODO: Replace with actual SMS provider (MSG91, Twilio, AWS SNS)
+ * Send an OTP to a 10-digit number. Returns { provider, storedValue } where storedValue goes in users.otp.
  */
-const sendOtp = async (phone, otp) => {
-  try {
-    if (env.NODE_ENV === 'development') {
-      // In development, log OTP to console instead of sending SMS
-      logger.info(`[DEV] OTP for ${phone}: ${otp}`);
-      return { success: true, provider: 'console' };
-    }
-
-    // Production: Integrate with your SMS provider
-    // Example with MSG91:
-    // const response = await axios.get('https://api.msg91.com/api/v5/otp', {
-    //   params: {
-    //     authkey: env.SMS_API_KEY,
-    //     mobile: `91${phone}`,
-    //     otp,
-    //     sender: env.SMS_SENDER_ID,
-    //     template_id: env.SMS_TEMPLATE_ID,
-    //   },
-    // });
-
-    // Example with Twilio:
-    // const client = require('twilio')(env.TWILIO_SID, env.TWILIO_AUTH_TOKEN);
-    // await client.messages.create({
-    //   body: `Your NClean verification code is: ${otp}. Valid for 5 minutes.`,
-    //   from: env.TWILIO_PHONE,
-    //   to: `+91${phone}`,
-    // });
-
-    logger.info(`OTP sent to ${phone}`);
-    return { success: true, provider: 'sms' };
-  } catch (error) {
-    logger.error(`Failed to send OTP to ${phone}: ${error.message}`);
-    throw new Error('Failed to send OTP. Please try again.');
+const dispatchOtp = async (phone) => {
+  const creds = activeTwilio();
+  if (creds) {
+    await twilio.startVerification(creds, phone);
+    logger.info(`OTP sent via Twilio Verify to ${maskPhone(phone)}`);
+    return { provider: 'twilio', storedValue: PROVIDER_MARK };
   }
+  const otp = generateOtp();
+  if (env.NODE_ENV !== 'production') {
+    // Development only: the code is shown in the server log instead of being sent
+    logger.info(`[DEV] OTP for ${phone}: ${otp}`);
+    return { provider: 'console', storedValue: hashOtp(phone, otp) };
+  }
+  logger.error('OTP requested but no SMS provider is enabled (Settings → Integrations → Twilio)');
+  throw Object.assign(new Error('OTP service is not available right now. Please try again later.'), { statusCode: 503 });
 };
 
-/**
- * Verify OTP via SMS provider (if using provider-side verification)
- * For our implementation, we verify against DB so this is not needed
- */
-const verifyOtpViaProvider = async (phone, otp) => {
-  // Only needed if using provider-side OTP verification (e.g., MSG91 verify API)
-  return true;
+/** Check an entered code against what dispatchOtp stored (Twilio checks its own codes) */
+const verifyStoredOtp = async (phone, otp, stored) => {
+  if (stored === PROVIDER_MARK) {
+    const creds = activeTwilio();
+    if (!creds) throw Object.assign(new Error('OTP service is not available right now. Please request a new OTP.'), { statusCode: 503 });
+    return twilio.checkVerification(creds, phone, otp);
+  }
+  return otpMatches(phone, otp, stored);
 };
 
-module.exports = { generateOtp, sendOtp, verifyOtpViaProvider };
+// Kept for older callers: sends a code generated elsewhere (development log only)
+const sendOtp = async (phone, otp) => {
+  if (env.NODE_ENV !== 'production') {
+    logger.info(`[DEV] OTP for ${phone}: ${otp}`);
+    return { success: true, provider: 'console' };
+  }
+  throw Object.assign(new Error('Use dispatchOtp: codes must not be generated outside the SMS service'), { statusCode: 500 });
+};
+
+module.exports = { PROVIDER_MARK, generateOtp, hashOtp, otpMatches, maskPhone, dispatchOtp, verifyStoredOtp, sendOtp };

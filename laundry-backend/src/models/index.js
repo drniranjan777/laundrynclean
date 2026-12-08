@@ -16,6 +16,10 @@ const Driver = require('./driver.model');
 const Notification = require('./notification.model');
 const { Location, LocationItemPrice, LocationTimeSlot } = require('./location.model');
 const { PickupSettings, PickupDateException, SlotDateOverride, DeliveryChargeRule, AdminAuditLog } = require('./pickup.model');
+const {
+  Service, ServiceItemPrice, BookingGarment, GarmentEvent, Invoice, Payment, PaymentWebhookEvent,
+  InvoiceSettings, IntegrationSetting, AuthAuditLog,
+} = require('./billing.model');
 
 // User associations
 User.hasMany(Address, { foreignKey: 'user_id', as: 'addresses' });
@@ -68,6 +72,22 @@ PickupDateException.belongsTo(Location, { foreignKey: 'location_id', as: 'locati
 DeliveryChargeRule.belongsTo(Location, { foreignKey: 'location_id', as: 'location' });
 AdminAuditLog.belongsTo(User, { foreignKey: 'actor_id', as: 'actor' });
 
+// Services, garments, invoices and payments
+Service.hasMany(ServiceItemPrice, { foreignKey: 'service_id', as: 'itemPrices' });
+ServiceItemPrice.belongsTo(Service, { foreignKey: 'service_id', as: 'service' });
+ServiceItemPrice.belongsTo(Item, { foreignKey: 'item_id', as: 'item' });
+BookingItem.belongsTo(Service, { foreignKey: 'service_id', as: 'service' });
+Booking.hasMany(BookingGarment, { foreignKey: 'booking_id', as: 'garments' });
+BookingGarment.belongsTo(Booking, { foreignKey: 'booking_id', as: 'booking' });
+BookingGarment.belongsTo(Service, { foreignKey: 'service_id', as: 'service' });
+BookingGarment.hasMany(GarmentEvent, { foreignKey: 'garment_id', as: 'events' });
+GarmentEvent.belongsTo(User, { foreignKey: 'actor_id', as: 'actor' });
+Booking.hasMany(Invoice, { foreignKey: 'booking_id', as: 'invoices' });
+Invoice.belongsTo(Booking, { foreignKey: 'booking_id', as: 'booking' });
+Booking.hasMany(Payment, { foreignKey: 'booking_id', as: 'payments' });
+Payment.belongsTo(Booking, { foreignKey: 'booking_id', as: 'booking' });
+Payment.belongsTo(User, { foreignKey: 'collected_by', as: 'collector' });
+
 module.exports = {
   User,
   Address,
@@ -102,4 +122,14 @@ module.exports = {
   DeliveryChargeRule,
   AdminAuditLog,
   BookingEvent,
+  Service,
+  ServiceItemPrice,
+  BookingGarment,
+  GarmentEvent,
+  Invoice,
+  Payment,
+  PaymentWebhookEvent,
+  InvoiceSettings,
+  IntegrationSetting,
+  AuthAuditLog,
 };

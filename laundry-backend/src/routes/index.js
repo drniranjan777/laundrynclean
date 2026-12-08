@@ -17,6 +17,7 @@ const reviewRoutes = require('./review.routes');
 const contentRoutes = require('./content.routes');
 const driverRoutes = require('./driver.routes');
 const adminRoutes = require('./admin.routes');
+const printController = require('../controllers/print.controller');
 
 router.use('/auth', authRoutes);
 router.use('/profile', profileRoutes);
@@ -34,5 +35,9 @@ router.use('/reviews', reviewRoutes);
 router.use('/content', contentRoutes);
 router.use('/drivers', driverRoutes);
 router.use('/admin', adminRoutes);
+
+// Printable invoice / tag pages from signed, expiring links (no login)
+router.get('/print/invoice/:token', printController.invoicePage);
+router.get('/print/tags/:token', printController.tagsPage);
 
 module.exports = router;

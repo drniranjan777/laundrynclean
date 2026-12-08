@@ -213,6 +213,7 @@ const createPickup = async (req, res, next) => {
       userId: req.user.id,
       orderNumber: await generateOrderNumber(t),
       bookingType: 'bulk_pickup',
+      orderSource: 'pickup',
       idempotencyKey: idempotencyKey || null,
       locationId: location.id,
       addressId,
@@ -270,15 +271,20 @@ const payBooking = async (req, res, next) => {
     if (!['card', 'upi'].includes(booking.paymentMethod)) return sendError(res, 400, 'This order is paid on delivery');
     if (!(Number(booking.total) > 0)) return sendError(res, 400, 'The bill isn\'t ready yet. You can pay once your clothes are counted.');
 
+    // Charge the balance due (the whole bill unless part of it was paid already)
+    const { balanceDue } = paymentSummary(booking);
+    if (!(balanceDue > 0)) return sendError(res, 409, 'Nothing is due on this order');
     const payment = await paymentService.createOrder({
-      amount: Number(booking.total),
+      amount: balanceDue,
       receipt: booking.orderNumber,
       notes: { purpose: 'booking', bookingId: booking.id, userId: req.user.id },
     });
-    return sendSuccess(res, 201, 'Payment started', { id: booking.id, orderNumber: booking.orderNumber, total: Number(booking.total), payment });
+    return sendSuccess(res, 201, 'Payment started', { id: booking.id, orderNumber: booking.orderNumber, total: Number(booking.total), amountDue: balanceDue, payment });
   } catch (error) {
     next(error);
   }
 };
+
+const { paymentSummary } = require('../services/payment-ledger.service');
 
 module.exports = { getConfig, getDates, getSlots, getQuote, createPickup, payBooking };

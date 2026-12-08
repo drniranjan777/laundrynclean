@@ -1,11 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../api/axios';
 import toast from 'react-hot-toast';
-import { HiPlus, HiMinus, HiTrash, HiX, HiOutlinePrinter, HiOutlineSearch, HiOutlineUserCircle, HiCheckCircle, HiOutlineOfficeBuilding } from 'react-icons/hi';
+import { HiPlus, HiMinus, HiTrash, HiX, HiOutlinePrinter, HiOutlineSearch, HiOutlineUserCircle, HiCheckCircle, HiOutlineOfficeBuilding, HiOutlineDuplicate, HiOutlineTag } from 'react-icons/hi';
 import { TbHanger, TbKeyboard } from 'react-icons/tb';
 import InvoicePrint from '../components/InvoicePrint';
 import { categoryIcon, itemIcon } from '../components/clothIcons';
 import { useLocations } from '../context/LocationContext';
+import { openPrintWindow, invoiceLink, PAPER_SIZES, LABEL_SIZES, errMsg } from '../utils/billing';
 
 const GARMENT_COLORS = [
   { name: 'White', swatch: '#ffffff' },
@@ -22,6 +24,12 @@ const GARMENT_COLORS = [
   { name: 'Multi', swatch: 'conic-gradient(#ef4444, #facc15, #22c55e, #3b82f6, #a855f7, #ef4444)' },
 ];
 const SIZES = ['S', 'M', 'L', 'XL', 'XXL'];
+// Money in paise, the same way the server works it out
+const paise = (n) => Math.round((Number(n) || 0) * 100);
+// A line priced piece by piece (individual pricing) has pieces: [{ price, color, remarks }]
+const linePaise = (l) => (l.pieces ? l.pieces.reduce((s, p) => s + paise(p.price), 0) : paise(l.price) * l.quantity);
+// Sent with the order so a double click or a retry after a lost response can't bill twice
+const newRequestKey = () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
 const PAYMENT_METHODS = [
   { value: 'cod', label: 'Cash' },
   { value: 'upi', label: 'UPI' },
@@ -144,6 +152,10 @@ export default function PosPage() {
   const [paymentMethod, setPaymentMethod] = useState('cod');
   const [paymentDetail, setPaymentDetail] = useState('Cash');
   const [expectedDelivery, setExpectedDelivery] = useState('');
+  const [advance, setAdvance] = useState('');
+  const requestKey = useRef(newRequestKey());
+  const [paperSize, setPaperSize] = useState('');
+  const [labelSize, setLabelSize] = useState('');
 
   // Result
   const [createdOrder, setCreatedOrder] = useState(null);
@@ -235,7 +247,9 @@ export default function PosPage() {
     // Same item without colour/size/note goes onto the existing line
     const plain = lines.find(l => l.itemId === item.id && l.price === item.price && !l.garmentColor && !l.size && !l.itemNote);
     if (plain) {
-      setLines(lines.map(l => (l.key === plain.key ? { ...l, quantity: l.quantity + 1 } : l)));
+      setLines(lines.map(l => (l.key !== plain.key ? l
+        : l.pieces ? { ...l, pieces: [...l.pieces, { price: item.price, color: '', remarks: '' }], quantity: l.quantity + 1 }
+          : { ...l, quantity: l.quantity + 1 })));
       setSelectedKey(plain.key);
     } else {
       const key = ++lineKey.current;
@@ -296,9 +310,45 @@ export default function PosPage() {
   const changeQty = (key, delta) => {
     const line = lines.find(l => l.key === key);
     if (!line) return;
-    if (line.quantity + delta < 1) removeLine(key);
-    else updateLine(key, { quantity: line.quantity + delta });
+    if (line.quantity + delta < 1) { removeLine(key); return; }
+    if (line.pieces) {
+      const last = line.pieces[line.pieces.length - 1];
+      const pieces = delta > 0 ? [...line.pieces, { price: last?.price ?? line.price, color: '', remarks: '' }] : line.pieces.slice(0, -1);
+      updateLine(key, { pieces, quantity: pieces.length });
+    } else updateLine(key, { quantity: line.quantity + delta });
   };
+
+  // Individual pricing: each piece of a line gets its own price (e.g. shirts at 50, 60 and 80)
+  const setIndividual = (key, on) => {
+    const l = lines.find(x => x.key === key);
+    if (!l) return;
+    if (on) {
+      updateLine(key, { pieces: Array.from({ length: l.quantity }, () => ({ price: l.price, color: '', remarks: '' })) });
+      setExpandedKey(key);
+      return;
+    }
+    const prices = new Set(l.pieces.map(p => paise(p.price)));
+    if (prices.size > 1 && !window.confirm('Use one price for every piece again? The individual prices will be lost.')) return;
+    updateLine(key, { pieces: undefined, price: Number(l.pieces[0]?.price) || l.price });
+  };
+  const updatePiece = (key, idx, changes) => {
+    const l = lines.find(x => x.key === key);
+    updateLine(key, { pieces: l.pieces.map((p, i) => (i === idx ? { ...p, ...changes } : p)) });
+  };
+  const clonePiece = (key, idx) => {
+    const l = lines.find(x => x.key === key);
+    const pieces = [...l.pieces.slice(0, idx + 1), { ...l.pieces[idx] }, ...l.pieces.slice(idx + 1)];
+    updateLine(key, { pieces, quantity: pieces.length });
+  };
+  const removePiece = (key, idx) => {
+    const l = lines.find(x => x.key === key);
+    if (l.pieces.length === 1) { removeLine(key); return; }
+    const pieces = l.pieces.filter((_, i) => i !== idx);
+    updateLine(key, { pieces, quantity: pieces.length });
+  };
+
+  // Any change to the bill makes it a new request; resubmitting the same bill reuses the key
+  useEffect(() => { requestKey.current = newRequestKey(); }, [lines, discount, customerPhone, customerName, paymentMethod, advance, expectedDelivery]);
 
   const moveSelection = (delta) => {
     if (lines.length === 0) return;
@@ -366,15 +416,18 @@ export default function PosPage() {
 
   // ===== Totals (same GST rules as the order API) =====
   const itemCount = lines.reduce((sum, l) => sum + l.quantity, 0);
-  const subtotal = lines.reduce((sum, l) => sum + l.price * l.quantity, 0);
-  const discountAmt = Math.min(Math.max(parseFloat(discount) || 0, 0), subtotal);
-  const afterDiscount = subtotal - discountAmt;
+  const subtotalP = lines.reduce((sum, l) => sum + linePaise(l), 0);
+  const subtotal = subtotalP / 100;
+  const discountP = Math.min(Math.max(paise(discount), 0), subtotalP);
+  const discountAmt = discountP / 100;
+  const baseP = subtotalP - discountP;
   const gstRate = gstSettings?.isEnabled ? parseFloat(gstSettings.gstRate) || 0 : 0;
   const gstExclusive = gstSettings?.gstType === 'exclusive';
-  const gstAmount = gstRate > 0
-    ? (gstExclusive ? afterDiscount * gstRate / 100 : afterDiscount - (afterDiscount * 100 / (100 + gstRate)))
+  const gstP = gstRate > 0 && baseP > 0
+    ? (gstExclusive ? Math.round(baseP * gstRate / 100) : baseP - Math.round(baseP * 100 / (100 + gstRate)))
     : 0;
-  const total = gstExclusive ? afterDiscount + gstAmount : afterDiscount;
+  const gstAmount = gstP / 100;
+  const total = (gstExclusive ? baseP + gstP : baseP) / 100;
 
   const choosePayment = (pm) => { setPaymentMethod(pm.value); setPaymentDetail(pm.label); };
 
@@ -395,7 +448,15 @@ export default function PosPage() {
         customerName: customerName.trim(),
         customerPhone,
         customerNote,
-        items: lines.map(l => ({
+        items: lines.map(l => (l.pieces ? {
+          itemId: l.itemId,
+          name: l.name,
+          pricingMode: 'individual',
+          size: l.size,
+          garmentColor: l.garmentColor,
+          itemNote: l.itemNote,
+          garments: l.pieces.map(p => ({ price: Number(p.price) || 0, color: p.color || l.garmentColor || undefined, remarks: p.remarks || l.itemNote || undefined, size: l.size || undefined })),
+        } : {
           itemId: l.itemId,
           name: l.name,
           quantity: l.quantity,
@@ -404,6 +465,8 @@ export default function PosPage() {
           garmentColor: l.garmentColor,
           itemNote: l.itemNote,
         })),
+        idempotencyKey: requestKey.current,
+        ...(paymentMethod === 'wallet' && Number(advance) > 0 ? { amountReceived: Number(advance) } : {}),
         discount: discountAmt,
         paymentMethod,
         paymentMethodDetail: paymentDetail,
@@ -414,9 +477,9 @@ export default function PosPage() {
       const res = await api.post('/admin/pos/create-order', payload);
       setCreatedOrder(res.data);
       setStep('success');
-      toast.success('Order created!');
+      toast.success(res.message === 'Order already created' ? 'This bill was already saved' : 'Order created!');
     } catch (err) {
-      toast.error(err.message || 'Failed to create order');
+      toast.error(errMsg(err, 'Failed to create order'));
     } finally {
       setLoading(false);
     }
@@ -427,8 +490,25 @@ export default function PosPage() {
     setCustomerQuery(''); setCustomerResults([]); setSelectedCustomerId(null);
     setLines([]); setSelectedKey(null); setExpandedKey(null);
     setDiscount(''); setPaymentMethod('cod'); setPaymentDetail('Cash');
-    setExpectedDelivery(''); setCreatedOrder(null); setStep('order');
+    setExpectedDelivery(''); setAdvance(''); setCreatedOrder(null); setStep('order');
+    requestKey.current = newRequestKey();
     setSearch('');
+  };
+
+  // ===== Printing (server-rendered invoice and garment tags) =====
+  const printInvoice = async () => {
+    if (!createdOrder?.invoiceId) { window.print(); return; } // invoice not issued: the browser receipt
+    try { await openPrintWindow(() => invoiceLink(createdOrder.invoiceId, { size: paperSize || undefined })); } catch (err) { toast.error(errMsg(err, 'Could not open the invoice')); }
+  };
+  const printTags = async () => {
+    const id = createdOrder?.booking?.id;
+    if (!id) return;
+    try {
+      await openPrintWindow(async () => {
+        const res = await api.post(`/admin/bookings/${id}/tags/print`, { size: labelSize || undefined, reason: 'Reprint from POS' });
+        return res.data.url;
+      });
+    } catch (err) { toast.error(errMsg(err, 'Could not open the tags')); }
   };
 
   // ===== Keyboard =====
@@ -471,7 +551,8 @@ export default function PosPage() {
       // Enter on a focused button is that button's own click
       if (typing || e.ctrlKey || e.metaKey || e.altKey || (e.key === 'Enter' && e.target.tagName === 'BUTTON')) return;
       if (e.key === 'Enter' || lower === 'n' || e.key === 'F9') { e.preventDefault(); resetOrder(); }
-      else if (lower === 'p') { e.preventDefault(); window.print(); }
+      else if (lower === 'p') { e.preventDefault(); printInvoice(); }
+      else if (lower === 't') { e.preventDefault(); printTags(); }
       return;
     }
 
@@ -545,8 +626,35 @@ export default function PosPage() {
           <p className="text-2xl font-bold text-secondary mt-3">₹{createdOrder.booking?.total}</p>
         </div>
 
-        {/* Barcodes */}
-        {createdOrder.barcodes?.length > 0 && (
+        {createdOrder.payment?.balanceDue > 0 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 text-sm text-amber-900 text-center">
+            Received ₹{createdOrder.payment.amountPaid} · Balance due ₹{createdOrder.payment.balanceDue} (collect at delivery or from Garments &amp; billing)
+          </div>
+        )}
+        {!createdOrder.invoiceId && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 text-sm text-amber-900 text-center">
+            The invoice record could not be issued just now. Generate it from <Link to={`/billing/${createdOrder.booking?.id}`} className="underline font-medium">Garments &amp; billing</Link>; the browser receipt below still works.
+          </div>
+        )}
+
+        {/* Garments with their tags */}
+        {createdOrder.garments?.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
+            <h3 className="font-semibold mb-3">Garment tags ({createdOrder.garments.length})</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto">
+              {createdOrder.garments.map(g => (
+                <div key={g.id} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg text-sm">
+                  <span className="font-medium">{g.name}{g.color ? <span className="ml-1 text-xs text-gray-400">({g.color})</span> : null}</span>
+                  <span className="text-xs text-gray-500">₹{g.lineTotal}</span>
+                  <span className="font-mono text-xs bg-white px-2 py-1 rounded border">{g.tagNumber}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Barcodes (orders without garment records) */}
+        {!createdOrder.garments?.length && createdOrder.barcodes?.length > 0 && (
           <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
             <h3 className="font-semibold mb-3">Barcode Labels</h3>
             <div className="space-y-2">
@@ -563,10 +671,28 @@ export default function PosPage() {
           </div>
         )}
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+          <div className="flex gap-2">
+            <select value={paperSize} onChange={(e) => setPaperSize(e.target.value)} className="border rounded-lg px-2 text-sm" aria-label="Invoice paper">
+              <option value="">Store paper</option>
+              {PAPER_SIZES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <button onClick={printInvoice} className="flex-1 flex items-center justify-center gap-2 py-3 bg-secondary text-white rounded-xl font-medium hover:bg-secondary-dark">
+              <HiOutlinePrinter className="w-5 h-5" /> Invoice <Kbd dark className="ml-1">P</Kbd>
+            </button>
+          </div>
+          <div className="flex gap-2">
+            <select value={labelSize} onChange={(e) => setLabelSize(e.target.value)} className="border rounded-lg px-2 text-sm" aria-label="Label size">
+              <option value="">Store label</option>
+              {LABEL_SIZES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <button onClick={printTags} disabled={!createdOrder.garments?.length} className="flex-1 flex items-center justify-center gap-2 py-3 bg-gray-800 text-white rounded-xl font-medium hover:bg-gray-900 disabled:opacity-40">
+              <HiOutlineTag className="w-5 h-5" /> Tags <Kbd dark className="ml-1">T</Kbd>
+            </button>
+          </div>
+        </div>
         <div className="flex gap-3">
-          <button onClick={() => window.print()} className="flex-1 flex items-center justify-center gap-2 py-3 bg-secondary text-white rounded-xl font-medium hover:bg-secondary-dark">
-            <HiOutlinePrinter className="w-5 h-5" /> Print Receipt & Labels <Kbd dark className="ml-1">P</Kbd>
-          </button>
+          <Link to={`/billing/${createdOrder.booking?.id}`} className="flex-1 flex items-center justify-center gap-2 py-3 border rounded-xl font-medium text-secondary hover:bg-gray-50">Garments &amp; billing</Link>
           <button onClick={resetOrder} className="flex-1 flex items-center justify-center gap-2 py-3 bg-primary text-white rounded-xl font-medium hover:bg-primary-dark">
             New Order <Kbd dark className="ml-1">Enter</Kbd>
           </button>
@@ -854,7 +980,7 @@ export default function PosPage() {
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium text-gray-800 truncate">{l.name}</p>
                           <p className="text-xs text-gray-400 flex items-center gap-1.5">
-                            {inr(l.price)} each
+                            {l.pieces ? 'Priced per piece' : `${inr(l.price)} each`}
                             {color && <span className="inline-block w-2.5 h-2.5 rounded-full border border-gray-300" style={{ background: color.swatch }} title={color.name} />}
                             {l.size && <span>· {l.size}</span>}
                           </p>
@@ -864,15 +990,36 @@ export default function PosPage() {
                           <span className="w-7 text-center text-sm font-semibold">{l.quantity}</span>
                           <button onClick={(e) => { e.stopPropagation(); changeQty(l.key, 1); }} className="p-1.5 text-gray-500 hover:text-secondary" aria-label="Increase quantity"><HiPlus className="w-3.5 h-3.5" /></button>
                         </div>
-                        <span className="w-16 text-right text-sm font-semibold text-gray-800">{inr(l.price * l.quantity)}</span>
+                        <span className="w-16 text-right text-sm font-semibold text-gray-800">{inr(linePaise(l) / 100)}</span>
                       </div>
                       <div className="flex items-center gap-3 mt-1.5 pl-11 text-xs">
                         <button onClick={(e) => { e.stopPropagation(); setExpandedKey(expanded ? null : l.key); setSelectedKey(l.key); }} className="text-secondary hover:underline">
                           {expanded ? 'Done' : 'Colour, size, note'}
                         </button>
+                        <button onClick={(e) => { e.stopPropagation(); setIndividual(l.key, !l.pieces); setSelectedKey(l.key); }} className="text-secondary hover:underline" title="Give each piece its own price">
+                          {l.pieces ? 'One price' : 'Price each piece'}
+                        </button>
                         {l.itemNote && !expanded && <span className="text-orange-500 truncate">⚠ {l.itemNote}</span>}
                         <button onClick={(e) => { e.stopPropagation(); removeLine(l.key); }} className="ml-auto p-0.5 text-gray-300 hover:text-red-500" aria-label="Remove item"><HiTrash className="w-4 h-4" /></button>
                       </div>
+                      {l.pieces && (
+                        <div className="mt-2 pl-11 space-y-1" onClick={(e) => e.stopPropagation()}>
+                          {l.pieces.map((p, idx) => (
+                            <div key={idx} className="flex items-center gap-1.5 text-xs">
+                              <span className="w-6 text-gray-400">#{idx + 1}</span>
+                              <span className="text-gray-400">₹</span>
+                              <input type="number" min="0" step="0.01" value={p.price} onChange={(e) => updatePiece(l.key, idx, { price: e.target.value })} className="w-16 px-1.5 py-1 border rounded text-xs" aria-label={`${l.name} ${idx + 1} price`} />
+                              <select value={p.color} onChange={(e) => updatePiece(l.key, idx, { color: e.target.value })} className="px-1 py-1 border rounded text-xs" aria-label="Colour">
+                                <option value="">Colour</option>
+                                {GARMENT_COLORS.map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
+                              </select>
+                              <input value={p.remarks} onChange={(e) => updatePiece(l.key, idx, { remarks: e.target.value })} placeholder="Remarks" className="flex-1 min-w-0 px-1.5 py-1 border rounded text-xs" />
+                              <button onClick={() => clonePiece(l.key, idx)} className="p-1 text-gray-400 hover:text-secondary" title="Clone this piece" aria-label="Clone piece"><HiOutlineDuplicate className="w-3.5 h-3.5" /></button>
+                              <button onClick={() => removePiece(l.key, idx)} className="p-1 text-gray-300 hover:text-red-500" title="Remove this piece" aria-label="Remove piece"><HiX className="w-3.5 h-3.5" /></button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       {expanded && (
                         <div className="mt-2 pl-11 space-y-2" onClick={(e) => e.stopPropagation()}>
                           <div className="flex flex-wrap gap-1.5">
@@ -897,7 +1044,7 @@ export default function PosPage() {
                                 {s}
                               </button>
                             ))}
-                            <label className="ml-auto flex items-center gap-1 text-xs text-gray-500">
+                            {!l.pieces && <label className="ml-auto flex items-center gap-1 text-xs text-gray-500">
                               ₹
                               <input
                                 type="number"
@@ -907,7 +1054,7 @@ export default function PosPage() {
                                 className="w-16 px-2 py-1 border rounded text-xs"
                                 aria-label="Unit price"
                               />
-                            </label>
+                            </label>}
                           </div>
                           <input
                             placeholder="Note: stain, missing button, stitching..."
@@ -968,6 +1115,14 @@ export default function PosPage() {
             <input placeholder="Payment ref (e.g. UPI - PhonePe)" value={paymentDetail} onChange={(e) => setPaymentDetail(e.target.value)} className="px-2.5 py-2 border rounded-lg text-xs bg-white" />
             <input type="date" value={expectedDelivery} onChange={(e) => setExpectedDelivery(e.target.value)} className="px-2.5 py-2 border rounded-lg text-xs bg-white" title="Expected delivery" />
           </div>
+          {paymentMethod === 'wallet' && (
+            <label className="flex items-center gap-2 text-xs text-gray-500">
+              Advance received now (cash)
+              <span className="text-gray-400">₹</span>
+              <input type="number" min="0" step="0.01" max={total} value={advance} onChange={(e) => setAdvance(e.target.value)} placeholder="0" className="w-24 px-2 py-1.5 border rounded-lg text-xs bg-white" />
+              {Number(advance) > 0 && <span>Balance {inr(Math.max(0, total - Number(advance)))}</span>}
+            </label>
+          )}
           <div className="flex items-center gap-1.5">
             <span className="text-xs text-gray-500 mr-1">Delivery</span>
             {DELIVERY_PRESETS.map(p => {

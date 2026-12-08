@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, Link } from 'react-router-dom';
 import api from '../api/axios';
 import toast from 'react-hot-toast';
 import { useLocations } from '../context/LocationContext';
@@ -261,6 +261,12 @@ export default function BookingsPage() {
               <button onClick={() => setDialog({ kind: 'history', booking: selectedOrder })} className="w-full py-2 border rounded-lg text-sm text-secondary hover:bg-gray-50">
                 View order history
               </button>
+              {selectedOrder.status !== 'cancelled' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <Link to={`/billing/${selectedOrder.id}`} className="py-2 bg-secondary text-white rounded-lg text-sm text-center font-medium hover:bg-secondary-dark">Garments, invoice &amp; payments</Link>
+                  <Link to={`/receiving/${selectedOrder.id}`} className="py-2 border rounded-lg text-sm text-center text-secondary hover:bg-gray-50">{selectedOrder.verificationStatus ? 'Receiving record' : 'Receive at store'}</Link>
+                </div>
+              )}
 
               {!isManager && selectedOrder.orderType !== 'offline' && (
                 <div className="flex items-center gap-2">

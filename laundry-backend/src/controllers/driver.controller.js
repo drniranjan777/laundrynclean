@@ -20,6 +20,7 @@ const { Op } = require('sequelize');
 const fs = require('fs/promises');
 const BookingEvent = require('../models/booking-event.model');
 const { saveDataUrlImage, uploadedFilePath } = require('../services/upload.service');
+const { recordPayment, paymentSummary } = require('../services/payment-ledger.service');
 
 // ========== ADMIN: DELIVERY BOY MANAGEMENT ==========
 
@@ -241,7 +242,7 @@ const assignDriverToBooking = async (req, res, next) => {
  */
 const driverSendOtp = async (req, res, next) => {
   try {
-    const result = await authService.sendOtp(req.body, 'driver');
+    const result = await authService.sendOtp(req.body, 'driver', { ip: req.ip });
     return sendSuccess(res, 200, 'OTP sent successfully', result);
   } catch (error) {
     next(error);
@@ -254,7 +255,7 @@ const driverSendOtp = async (req, res, next) => {
  */
 const driverVerifyOtp = async (req, res, next) => {
   try {
-    const result = await authService.verifyOtp(req.body, 'driver');
+    const result = await authService.verifyOtp(req.body, 'driver', { ip: req.ip });
     return sendSuccess(res, 200, 'OTP verified successfully', result);
   } catch (error) {
     next(error);
@@ -266,7 +267,7 @@ const driverVerifyOtp = async (req, res, next) => {
  */
 const driverResendOtp = async (req, res, next) => {
   try {
-    const result = await authService.resendOtp(req.body, 'driver');
+    const result = await authService.resendOtp(req.body, 'driver', { ip: req.ip });
     return sendSuccess(res, 200, 'OTP resent successfully', result);
   } catch (error) {
     next(error);
@@ -397,6 +398,9 @@ const getMyOrders = async (req, res, next) => {
         },
         store: location || null,
         amountToCollect: cashDue(b),
+        // Pieces the partner recorded at pickup, and the invoice / balance for the delivery
+        pickupCount: bookingItems.reduce((sum, i) => sum + (i.pickupQuantity || 0), 0),
+        ...paymentSummary(b),
         failedAttempts: (failuresByBooking.get(b.id) || []).length,
         lastFailure: (() => {
           const last = (failuresByBooking.get(b.id) || [])[0];
@@ -495,6 +499,9 @@ const updateOrderStatus = async (req, res, next) => {
       booking.receivedBy = receiverName || null;
     }
     await booking.save({ transaction: t });
+    if (due > 0) {
+      await recordPayment(booking, { amount: due, method: 'cash', source: 'driver', collectedBy: req.user.id, note: `Cash at the door (received ₹${cashCollected})` }, t);
+    }
 
     const event = { bookingId: booking.id, actorId: req.user.id };
     if (changed || note || photoUrl || itemCount !== undefined) {

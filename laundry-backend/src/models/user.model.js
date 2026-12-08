@@ -31,7 +31,7 @@ const User = sequelize.define('User', {
     allowNull: true, // Not needed for OTP-based login
   },
   otp: {
-    type: DataTypes.STRING(4),
+    type: DataTypes.STRING(100), // keyed hash of the code, or a provider marker (never the code itself)
     allowNull: true,
   },
   otpExpiresAt: {

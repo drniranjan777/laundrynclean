@@ -71,6 +71,11 @@ const BookingEvent = sequelize.define('BookingEvent', {
     allowNull: true,
     field: 'partner_id',
   },
+  // Structured extras, e.g. a receiving discrepancy: [{ name, pickup, received, reason }]
+  details: {
+    type: DataTypes.JSONB,
+    allowNull: true,
+  },
 }, {
   tableName: 'booking_events',
   timestamps: true,

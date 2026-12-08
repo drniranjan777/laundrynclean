@@ -3,6 +3,7 @@
  * Run: node scripts/test-login.js
  */
 require('dotenv').config();
+const { ADMIN_EMAIL, requireAdminPassword } = require('./admin-credentials');
 const bcrypt = require('bcryptjs');
 const { sequelize } = require('../src/config/db');
 require('../src/models/index');
@@ -12,7 +13,7 @@ async function testLogin() {
   try {
     await sequelize.authenticate();
 
-    const user = await User.findOne({ where: { email: 'admin@expresslaundry.com', role: 'admin' } });
+    const user = await User.findOne({ where: { email: ADMIN_EMAIL, role: 'admin' } });
     
     if (!user) {
       console.log('FAIL: Admin user not found');
@@ -23,7 +24,7 @@ async function testLogin() {
     console.log('Has password:', !!user.password);
     console.log('Password hash:', user.password?.substring(0, 20) + '...');
 
-    const testPassword = 'Admin12@@$$%%';
+    const testPassword = requireAdminPassword();
     const isValid = await bcrypt.compare(testPassword, user.password);
     console.log('Password match:', isValid);
 

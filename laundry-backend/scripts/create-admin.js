@@ -1,15 +1,14 @@
 /**
- * Script to create/reset admin user
+ * Create the admin user, or reset its password, from ADMIN_EMAIL / ADMIN_PASSWORD in .env
  * Run: node scripts/create-admin.js
  */
-require('dotenv').config();
+const { ADMIN_EMAIL, requireAdminPassword } = require('./admin-credentials');
 const bcrypt = require('bcryptjs');
 const { sequelize } = require('../src/config/db');
 require('../src/models/index');
 const User = require('../src/models/user.model');
 
-const ADMIN_EMAIL = 'admin@expresslaundry.com';
-const ADMIN_PASSWORD = 'Admin12@@$$%%';
+const ADMIN_PASSWORD = requireAdminPassword();
 
 async function createAdmin() {
   try {
@@ -46,7 +45,7 @@ async function createAdmin() {
     }
 
     console.log('Email:', ADMIN_EMAIL);
-    console.log('Password:', ADMIN_PASSWORD);
+    console.log('Password: the ADMIN_PASSWORD value in .env');
     process.exit(0);
   } catch (error) {
     console.error('Error:', error.message);

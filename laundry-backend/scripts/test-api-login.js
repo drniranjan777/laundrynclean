@@ -3,10 +3,11 @@
  * Run: node scripts/test-api-login.js
  */
 const http = require('http');
+const { ADMIN_EMAIL, requireAdminPassword } = require('./admin-credentials');
 
 const data = JSON.stringify({
-  email: 'admin@expresslaundry.com',
-  password: 'Admin12@@$$%%'
+  email: ADMIN_EMAIL,
+  password: requireAdminPassword()
 });
 
 const options = {

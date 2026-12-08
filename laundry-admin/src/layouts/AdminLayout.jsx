@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { HiOutlineHome, HiOutlineClipboardList, HiOutlineUsers, HiOutlineTag, HiOutlineCreditCard, HiOutlineStar, HiOutlineGift, HiOutlineLocationMarker, HiOutlineDocumentText, HiOutlineLogout, HiOutlineMenu, HiOutlineX, HiOutlineCollection, HiOutlineRefresh, HiOutlineIdentification, HiOutlineCurrencyRupee, HiOutlineChevronLeft, HiOutlineChevronRight, HiOutlinePlus, HiOutlineCog, HiOutlineOfficeBuilding, HiOutlineCalendar } from 'react-icons/hi';
+import { HiOutlineHome, HiOutlineClipboardList, HiOutlineUsers, HiOutlineTag, HiOutlineCreditCard, HiOutlineStar, HiOutlineGift, HiOutlineLocationMarker, HiOutlineDocumentText, HiOutlineLogout, HiOutlineMenu, HiOutlineX, HiOutlineCollection, HiOutlineRefresh, HiOutlineIdentification, HiOutlineCurrencyRupee, HiOutlineChevronLeft, HiOutlineChevronRight, HiOutlinePlus, HiOutlineCog, HiOutlineOfficeBuilding, HiOutlineCalendar, HiOutlineInboxIn, HiOutlinePrinter, HiOutlineSparkles, HiOutlineKey } from 'react-icons/hi';
 import { LocationProvider, useLocations } from '../context/LocationContext';
 import logoWordmark from '../assets/brand/logo_wordmark.png';
 import logoMark from '../assets/brand/logo_mark.png';
@@ -13,6 +13,7 @@ const navSections = [
     { path: '/orders', label: 'Orders', icon: HiOutlineClipboardList, managerToo: true },
     { path: '/order-status', label: 'Order Status', icon: HiOutlineRefresh, managerToo: true },
     { path: '/schedule-pickup', label: 'Schedule Pickup', icon: HiOutlineCalendar, managerToo: true },
+    { path: '/receiving', label: 'Receiving', icon: HiOutlineInboxIn, managerToo: true },
     { path: '/delivery-boys', label: 'Delivery Boys', icon: HiOutlineIdentification, managerToo: true },
   ]},
   { title: 'Customers', items: [
@@ -22,6 +23,7 @@ const navSections = [
   { title: 'Catalogue', items: [
     { path: '/categories', label: 'Categories', icon: HiOutlineTag },
     { path: '/catalogue', label: 'Items', icon: HiOutlineCollection },
+    { path: '/services', label: 'Services', icon: HiOutlineSparkles },
   ]},
   { title: 'Business', items: [
     { path: '/locations', label: 'Locations', icon: HiOutlineOfficeBuilding },
@@ -31,7 +33,9 @@ const navSections = [
     { path: '/pincodes', label: 'Serviceable Areas', icon: HiOutlineLocationMarker },
   ]},
   { title: 'Settings', items: [
-    { path: '/gst-settings', label: 'GST & Invoice', icon: HiOutlineCog },
+    { path: '/gst-settings', label: 'GST', icon: HiOutlineCog },
+    { path: '/invoice-settings', label: 'Invoice & Printing', icon: HiOutlinePrinter, managerToo: true },
+    { path: '/integrations', label: 'Integrations', icon: HiOutlineKey },
     { path: '/content', label: 'Content & FAQ', icon: HiOutlineDocumentText },
   ]},
 ];

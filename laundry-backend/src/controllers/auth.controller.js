@@ -7,7 +7,7 @@ const { sendSuccess, sendError } = require('../utils/response');
  */
 const sendOtp = async (req, res, next) => {
   try {
-    const result = await authService.sendOtp(req.body);
+    const result = await authService.sendOtp(req.body, 'customer', { ip: req.ip });
     return sendSuccess(res, 200, 'OTP sent successfully', result);
   } catch (error) {
     next(error);
@@ -20,7 +20,7 @@ const sendOtp = async (req, res, next) => {
  */
 const verifyOtp = async (req, res, next) => {
   try {
-    const result = await authService.verifyOtp(req.body);
+    const result = await authService.verifyOtp(req.body, 'customer', { ip: req.ip });
     return sendSuccess(res, 200, 'OTP verified successfully', result);
   } catch (error) {
     next(error);
@@ -33,7 +33,7 @@ const verifyOtp = async (req, res, next) => {
  */
 const resendOtp = async (req, res, next) => {
   try {
-    const result = await authService.resendOtp(req.body);
+    const result = await authService.resendOtp(req.body, 'customer', { ip: req.ip });
     return sendSuccess(res, 200, 'OTP resent successfully', result);
   } catch (error) {
     next(error);

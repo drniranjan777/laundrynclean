@@ -30,6 +30,13 @@ const AUDIENCES = {
 
 const httpError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 
+/** OTP audit trail: masked number, outcome and IP (never the code). Failures to log never block sign-in. */
+const authAudit = (meta, { userId = null, phone, action, outcome, provider = null }) => {
+  const { AuthAuditLog } = require('../models/billing.model');
+  return AuthAuditLog.create({ userId, phoneMasked: smsService.maskPhone(phone), action, outcome, provider, ip: meta?.ip ? String(meta.ip).slice(0, 64) : null })
+    .catch(() => null);
+};
+
 const audienceFor = (name) => {
   const audience = AUDIENCES[name];
   if (!audience) throw new Error(`Unknown OTP audience: ${name}`);
@@ -56,7 +63,7 @@ const findAccount = async (cleanPhone, audience) => {
  * Send OTP to mobile number
  * The customer app creates the account if it doesn't exist (auto-registration); the driver app never does.
  */
-const sendOtp = async ({ phone, countryCode = '+91' }, audienceName = 'customer') => {
+const sendOtp = async ({ phone, countryCode = '+91' }, audienceName = 'customer', meta = {}) => {
   const audience = audienceFor(audienceName);
 
   // Validate Indian mobile number (10 digits)
@@ -92,18 +99,19 @@ const sendOtp = async ({ phone, countryCode = '+91' }, audienceName = 'customer'
     throw httpError(404, audience.notFoundMessage);
   }
 
-  // Generate OTP
-  const otp = smsService.generateOtp();
-  const otpExpiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
-
-  // Save OTP to user
-  user.otp = otp;
-  user.otpExpiresAt = otpExpiresAt;
+  // Send the OTP (Twilio Verify, or a locally generated code), then keep only a hash or the provider marker
+  let delivery;
+  try {
+    delivery = await smsService.dispatchOtp(cleanPhone);
+  } catch (error) {
+    await authAudit(meta, { userId: user.id, phone: cleanPhone, action: 'otp_send', outcome: 'failed' });
+    throw error;
+  }
+  user.otp = delivery.storedValue;
+  user.otpExpiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
   user.otpAttempts = 0;
   await user.save();
-
-  // Send OTP via SMS
-  await smsService.sendOtp(cleanPhone, otp);
+  await authAudit(meta, { userId: user.id, phone: cleanPhone, action: 'otp_send', outcome: 'sent', provider: delivery.provider });
 
   return {
     message: 'OTP sent successfully',
@@ -116,7 +124,7 @@ const sendOtp = async ({ phone, countryCode = '+91' }, audienceName = 'customer'
 /**
  * Verify OTP and return JWT tokens
  */
-const verifyOtp = async ({ phone, otp }, audienceName = 'customer') => {
+const verifyOtp = async ({ phone, otp }, audienceName = 'customer', meta = {}) => {
   const audience = audienceFor(audienceName);
   const cleanPhone = normalisePhone(phone);
 
@@ -152,17 +160,19 @@ const verifyOtp = async ({ phone, otp }, audienceName = 'customer') => {
     throw error;
   }
 
-  // Verify OTP
-  if (user.otp !== otp) {
+  // Verify OTP (against the stored hash, or with Twilio Verify)
+  if (!(await smsService.verifyStoredOtp(cleanPhone, String(otp), user.otp))) {
     user.otpAttempts += 1;
     await user.save();
+    await authAudit(meta, { userId: user.id, phone: cleanPhone, action: 'otp_verify', outcome: 'invalid' });
     const remainingAttempts = MAX_OTP_ATTEMPTS - user.otpAttempts;
     const error = new Error(`Invalid OTP. ${remainingAttempts} attempts remaining.`);
     error.statusCode = 401;
     throw error;
   }
 
-  // OTP verified - clear OTP fields
+  // OTP verified - clear OTP fields (a used code can't be replayed)
+  await authAudit(meta, { userId: user.id, phone: cleanPhone, action: 'otp_verify', outcome: 'verified' });
   const isFirstLogin = !user.isVerified;
   user.otp = null;
   user.otpExpiresAt = null;
@@ -196,8 +206,8 @@ const verifyOtp = async ({ phone, otp }, audienceName = 'customer') => {
 /**
  * Resend OTP (same as sendOtp but with explicit intent)
  */
-const resendOtp = async ({ phone, countryCode = '+91' }, audienceName = 'customer') => {
-  return sendOtp({ phone, countryCode }, audienceName);
+const resendOtp = async ({ phone, countryCode = '+91' }, audienceName = 'customer', meta = {}) => {
+  return sendOtp({ phone, countryCode }, audienceName, meta);
 };
 
 /**

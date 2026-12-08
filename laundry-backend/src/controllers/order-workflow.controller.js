@@ -8,6 +8,7 @@ const { isUuid, canAccessLocation } = require('../utils/location-scope');
 const { staffOrderFilters } = require('../utils/booking-filters');
 const { cashDue } = require('../utils/helpers');
 const { ORDER_STATUS, ORDER_STATUS_CORRECTIONS } = require('../utils/constants');
+const { recordPayment } = require('../services/payment-ledger.service');
 
 const STATUSES = Object.values(ORDER_STATUS);
 const label = (status) => (status || '').replace(/_/g, ' ');
@@ -95,6 +96,8 @@ const confirmDelivered = async (req, res, next) => {
     booking.receivedBy = input.name;
     if (cash.amount !== null) booking.paymentStatus = 'paid';
     await booking.save({ transaction: t });
+    // The amount due goes in the payments ledger (change handed back isn't revenue)
+    if (cash.amount !== null) await recordPayment(booking, { amount: cash.due, method: 'cash', source: 'counter', collectedBy: req.user.id, note: `Cash at delivery (received ₹${cash.amount})` }, t);
 
     const event = { bookingId: booking.id, actorId: req.user.id, partnerId: partner || null };
     await BookingEvent.create({
@@ -149,6 +152,7 @@ const confirmCollected = async (req, res, next) => {
     booking.collectedBy = input.name;
     if (cash.amount !== null) booking.paymentStatus = 'paid';
     await booking.save({ transaction: t });
+    if (cash.amount !== null) await recordPayment(booking, { amount: cash.due, method: 'cash', source: 'counter', collectedBy: req.user.id, note: `Cash at collection (received ₹${cash.amount})` }, t);
 
     const event = { bookingId: booking.id, actorId: req.user.id };
     await BookingEvent.create({

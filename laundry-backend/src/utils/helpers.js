@@ -33,8 +33,12 @@ const formatCurrency = (amount) => {
  * Cash the partner collects at delivery: COD orders, and bulk pickups (billed after pickup) that the customer
  * chose to pay online but hadn't paid by the time they are delivered.
  */
-const cashDue = (booking) => (booking.paymentStatus !== 'paid' && (booking.paymentMethod === 'cod' || booking.bookingType === 'bulk_pickup')
-  ? Number(booking.total)
-  : 0);
+const cashDue = (booking) => {
+  if (booking.paymentStatus === 'paid') return 0;
+  const paid = Number(booking.amountPaid || 0);
+  // A part-paid order (e.g. re-priced after the clothes were checked) has its balance collected too
+  if (!(booking.paymentMethod === 'cod' || booking.bookingType === 'bulk_pickup' || paid > 0)) return 0;
+  return Math.max(0, Math.round((Number(booking.total) - paid) * 100) / 100);
+};
 
 module.exports = { generateOrderNumber, canChangeStatus, paginate, formatCurrency, cashDue };

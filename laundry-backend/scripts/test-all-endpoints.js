@@ -3,6 +3,7 @@
  * Run: node scripts/test-all-endpoints.js
  */
 require('dotenv').config();
+const { ADMIN_EMAIL, requireAdminPassword } = require('./admin-credentials');
 const http = require('http');
 
 let TOKEN = '';
@@ -56,8 +57,8 @@ async function run() {
 
   // 1. Admin Login
   const loginRes = await test('Admin Login', 'POST', '/admin/login', {
-    email: 'admin@expresslaundry.com',
-    password: 'Admin12@@$$%%',
+    email: ADMIN_EMAIL,
+    password: requireAdminPassword(),
   });
   if (loginRes?.body?.data?.token) {
     TOKEN = loginRes.body.data.token;

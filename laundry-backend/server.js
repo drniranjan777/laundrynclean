@@ -11,6 +11,9 @@ const startServer = async () => {
   try {
     await connectDB();
 
+    // Razorpay / Twilio settings saved in the admin panel (refreshed every few minutes)
+    require('./src/services/integration.service').startIntegrationRefresh();
+
     // Sync models (creates tables if they don't exist)
     if (env.NODE_ENV === 'development') {
       await sequelize.sync({ alter: false });

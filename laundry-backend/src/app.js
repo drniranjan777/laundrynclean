@@ -14,8 +14,11 @@ app.use(helmet());
 app.use(cors({
   origin: process.env.CORS_ORIGIN || '*',
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Location-Id', 'Idempotency-Key'],
 }));
+
+// Razorpay webhooks: the signature is computed over the raw body, so this route reads it before the JSON parser
+app.post('/api/v1/payments/razorpay/webhook', express.raw({ type: '*/*', limit: '1mb' }), require('./controllers/webhook.controller').razorpayWebhook);
 
 // Body parsers
 app.use(express.json({ limit: '10mb' }));
