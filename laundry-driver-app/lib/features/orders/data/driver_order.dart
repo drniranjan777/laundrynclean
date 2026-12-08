@@ -54,16 +54,24 @@ class OrderAddress {
 }
 
 class OrderItem {
-  const OrderItem({required this.name, required this.quantity, this.options = '', this.note});
+  const OrderItem({required this.name, required this.quantity, this.options = '', this.note, this.itemId, this.serviceId, this.pickupQuantity});
 
   final String name;
   final int quantity;
   final String options;
   final String? note;
+  final String? itemId;
+  final String? serviceId;
+
+  /// Pieces the partner recorded at pickup (null until recorded)
+  final int? pickupQuantity;
 
   factory OrderItem.fromJson(Map<String, dynamic> json) => OrderItem(
         name: json['name'] as String? ?? 'Item',
         quantity: (json['quantity'] as num?)?.toInt() ?? 1,
+        itemId: json['itemId'] as String?,
+        serviceId: json['serviceId'] as String?,
+        pickupQuantity: (json['pickupQuantity'] as num?)?.toInt(),
         options: [json['garmentColor'] ?? json['color'], json['size']].where((s) => s != null && '$s'.isNotEmpty).join(' · '),
         note: json['itemNote'] as String?,
       );
@@ -107,6 +115,9 @@ class DriverOrder {
     this.failedAttempts = 0,
     this.lastFailureReason,
     this.isBulkPickup = false,
+    this.amountPaid = 0,
+    this.balanceDue = 0,
+    this.paymentState = 'unpaid',
   });
 
   final String id;
@@ -130,6 +141,11 @@ class DriverOrder {
 
   /// Schedule Pickup (bulk): no item list at booking; the partner counts the pieces and the store bills them
   final bool isBulkPickup;
+
+  /// From the payment ledger: what has been paid and what is still due on the bill
+  final double amountPaid;
+  final double balanceDue;
+  final String paymentState;
 
   /// A bulk pickup not billed yet (nothing to collect until the store bills it)
   bool get awaitingBill => isBulkPickup && total <= 0;
@@ -174,6 +190,9 @@ class DriverOrder {
       failedAttempts: (json['failedAttempts'] as num?)?.toInt() ?? 0,
       lastFailureReason: (json['lastFailure'] as Map?)?['reason'] as String?,
       isBulkPickup: json['bookingType'] == 'bulk_pickup',
+      amountPaid: _toDouble(json['amountPaid']),
+      balanceDue: _toDouble(json['balanceDue']),
+      paymentState: json['paymentState'] as String? ?? 'unpaid',
     );
   }
 }

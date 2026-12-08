@@ -7,6 +7,7 @@ import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exception.dart';
 import '../../home/data/driver_repository.dart';
 import 'orders_repository.dart';
+import 'partner_billing.dart';
 
 /// A photo taken in the app, sent to the backend as a base64 data URL (proof of pickup / delivery).
 class ProofPhoto {
@@ -38,6 +39,7 @@ class OrderActions {
       _ref.invalidate(taskOrdersProvider);
       _ref.invalidate(orderByIdProvider);
       _ref.invalidate(driverStatsProvider);
+      _ref.invalidate(orderSummaryProvider);
     }
   }
 
@@ -52,6 +54,32 @@ class OrderActions {
             'itemCount': ?itemCount,
             'cashCollected': ?cashCollected,
           }));
+
+  /// PUT /drivers/orders/:id/pickup-items: the garments collected, each with its service and remarks (no prices).
+  /// Absolute counts, so a retry gives the same result.
+  Future<void> savePickupItems(String orderId, List<PickupLine> lines) => _call(() => _ref
+      .read(dioProvider)
+      .put<dynamic>('/drivers/orders/$orderId/pickup-items', data: {'items': lines.map((l) => l.toJson()).toList()}));
+
+  /// POST /drivers/orders/:id/payments: a balance collected at the door. [requestId] stays the same for retries
+  /// of one collection, so a repeated tap isn't recorded twice.
+  Future<void> collectPayment(String orderId, {required double amount, required String method, String? reference, required String requestId}) =>
+      _call(() => _ref.read(dioProvider).post<dynamic>('/drivers/orders/$orderId/payments', data: {
+            'amount': amount,
+            'method': method,
+            if (reference != null && reference.trim().isNotEmpty) 'reference': reference.trim(),
+            'requestId': requestId,
+          }));
+
+  /// GET /drivers/orders/:id/invoice-link: a short-lived link to the invoice page (view, print or share).
+  Future<String> invoiceUrl(String orderId) async {
+    try {
+      final data = unwrap<Map<String, dynamic>>(await _ref.read(dioProvider).get<dynamic>('/drivers/orders/$orderId/invoice-link'));
+      return data['url'] as String;
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
 
   /// POST /drivers/orders/:id/failed. A pickup keeps its status; a delivery goes back to Ready.
   Future<void> reportFailed(String orderId, {required String reason, String? note, ProofPhoto? photo}) =>

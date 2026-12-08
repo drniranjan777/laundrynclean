@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_theme.dart';
 import '../data/driver_order.dart';
 import '../data/orders_repository.dart';
+import '../data/partner_billing.dart';
 import 'contact_actions.dart';
 import 'order_actions_panel.dart';
 
@@ -144,6 +145,7 @@ class _Detail extends StatelessWidget {
               ),
           ],
         ),
+        if (const [OrderStage.atStore, OrderStage.delivery, OrderStage.done].contains(order.stage)) _BillSection(order: order),
         if (order.store != null)
           _Section(
             title: 'Store',
@@ -170,6 +172,39 @@ class _Detail extends StatelessWidget {
               ]),
             ],
           ),
+      ],
+    );
+  }
+}
+
+/// The store's bill once the clothes are counted: invoice, paid, balance, and the invoice to show the customer.
+class _BillSection extends ConsumerWidget {
+  const _BillSection({required this.order});
+
+  final DriverOrder order;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final summary = ref.watch(orderSummaryProvider(order.id));
+    final s = summary.value;
+    if (s == null) return const SizedBox.shrink();
+    return _Section(
+      title: 'Bill & payment',
+      children: [
+        _Line(icon: Icons.receipt_long_outlined, text: s.hasInvoice ? 'Invoice ${s.invoiceNumber}' : 'Invoice not issued yet'),
+        _Line(icon: Icons.checkroom_outlined, text: '${s.totalGarments} garment${s.totalGarments == 1 ? '' : 's'}'),
+        _Line(
+          icon: Icons.payments_outlined,
+          text: 'Total ${rupees(s.total)} · Paid ${rupees(s.amountPaid)} · ${s.balanceDue > 0 ? 'Balance ${rupees(s.balanceDue)}' : s.paymentStateLabel}',
+        ),
+        if (s.hasInvoice) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => openInvoice(context, ref, order.id),
+            icon: const Icon(Icons.receipt_long_outlined),
+            label: const Text('View / share invoice'),
+          ),
+        ],
       ],
     );
   }
